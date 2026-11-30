@@ -10,5 +10,6 @@
         ".venv-service/**",
         "data/observation_uploads/**",
         "**/data/observation_uploads/**"
-    ]
+    ],
+    "liveServer.settings.port": 5501
 }

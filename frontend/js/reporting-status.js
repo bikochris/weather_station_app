@@ -4,6 +4,7 @@ let reportingHistoryPage = 1;
 let reportingHistorySortBy = "changed_at";
 let reportingHistorySortOrder = "desc";
 let openReportingMonth = null;
+let uploadedReportingByMonth = new Map();
 
 function renderReportingChange(item, cell, expanded = false) {
     const before = item.before_data || {};
@@ -18,7 +19,7 @@ function renderReportingChange(item, cell, expanded = false) {
     const mainTable = document.getElementById("reportingTable").closest("table");
     const sample = mainTable.querySelector(".reporting-record-row");
     const columns = historyColumnsForTable(mainTable, "reporting_status",
-        sample?.cells.length || (canManageReporting ? 12 : 11));
+        sample?.cells.length || (canManageReporting ? 13 : 12));
     renderRecordHistoryTable(details, [item], "reporting_status", columns);
     cell.append(details);
 }
@@ -72,7 +73,7 @@ async function loadInlineReportingHistory(detailRow, month, page = 1) {
         const mainTable = document.getElementById("reportingTable").closest("table");
         const sample = mainTable.querySelector(".reporting-record-row");
         const columns = historyColumnsForTable(mainTable, "reporting_status",
-            sample?.cells.length || (canManageReporting ? 12 : 11));
+            sample?.cells.length || (canManageReporting ? 13 : 12));
         renderRecordHistoryTable(content, result.items, "reporting_status", columns);
         if (page * result.page_size < result.total) {
             const more = document.createElement("button");
@@ -135,37 +136,118 @@ async function loadReportingHistory() {
 function renderReportingChart(items) {
     const chart = document.getElementById("reportingChart");
     chart.replaceChildren();
-    items.slice(0, 12).reverse().forEach((item) => {
-        const group = document.createElement("div");
-        group.className = "bar-group";
-        const value = document.createElement("strong");
-        value.textContent = item.reporting_percent == null ? "-" : `${item.reporting_percent}%`;
-        const track = document.createElement("div");
-        track.className = "bar-track";
-        const bar = document.createElement("div");
-        bar.className = "bar-fill";
-        bar.style.height = `${Math.min(item.reporting_percent ?? 0, 100)}%`;
-        track.appendChild(bar);
-        const label = document.createElement("span");
-        label.textContent = item.report_month;
-        group.append(value, track, label);
-        chart.appendChild(group);
+    const entries = items.slice(0, 12).reverse()
+        .filter(item => item.reporting_percent != null)
+        .map(item => ({month: item.report_month, value: item.reporting_percent}));
+    if (!entries.length) {
+        chart.textContent = "No reporting percentage is available yet.";
+        return;
+    }
+    const chartType = document.getElementById("reportingChartType")?.value || "columns";
+    const maximum = 100;
+    chart.className = `reporting-chart reporting-chart-${chartType}`;
+    if (chartType === "horizontal") {
+        chart.classList.add("horizontal-chart");
+        entries.forEach(({month, value}) => {
+            const row = document.createElement("div"); row.className = "horizontal-bar-row";
+            const label = document.createElement("span"); label.textContent = month;
+            const track = document.createElement("div"); track.className = "horizontal-bar-track";
+            const bar = document.createElement("div"); bar.className = "horizontal-bar-fill";
+            bar.style.width = `${value}%`; bar.title = `${month}: ${value}%`;
+            track.append(bar);
+            const percentage = document.createElement("strong"); percentage.textContent = `${value}%`;
+            row.append(label, track, percentage); chart.append(row);
+        });
+        return;
+    }
+    if (chartType === "columns") {
+        const columns = document.createElement("div"); columns.className = "data-column-chart";
+        entries.forEach(({month, value}) => {
+            const column = document.createElement("div"); column.className = "data-column";
+            const percentage = document.createElement("strong"); percentage.textContent = `${value}%`;
+            const track = document.createElement("div"); track.className = "data-column-track";
+            const bar = document.createElement("div"); bar.className = "data-column-fill";
+            bar.style.height = `${Math.max(2, value * 100 / maximum)}%`;
+            bar.title = `${month}: ${value}%`; track.append(bar);
+            const label = document.createElement("span"); label.textContent = month;
+            column.append(percentage, track, label); columns.append(column);
+        });
+        chart.append(columns);
+        return;
+    }
+    renderReportingTrendChart(chart, entries, chartType);
+}
+
+function renderReportingTrendChart(chart, entries, chartType) {
+    const width = Math.max(480, entries.length * 125);
+    const height = 260;
+    const padding = {top: 22, right: 20, bottom: 28, left: 20};
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+    const points = entries.map((entry, index) => ({
+        ...entry,
+        x: padding.left + (entries.length === 1 ? plotWidth / 2 : index * plotWidth / (entries.length - 1)),
+        y: padding.top + plotHeight - entry.value / 100 * plotHeight,
+    }));
+    const trend = document.createElement("div"); trend.className = "data-trend-chart";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "data-trend-svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${chartType === "area" ? "Area" : "Line"} chart of reporting percentages`);
+    [25, 50, 75, 100].forEach(value => {
+        const grid = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        const y = padding.top + plotHeight - value / 100 * plotHeight;
+        grid.setAttribute("x1", padding.left); grid.setAttribute("x2", width - padding.right);
+        grid.setAttribute("y1", y); grid.setAttribute("y2", y); grid.setAttribute("class", "data-trend-grid");
+        svg.append(grid);
     });
-    if (!items.length) chart.textContent = "No reporting status has been recorded.";
+    const pointList = points.map(point => `${point.x},${point.y}`).join(" ");
+    if (chartType === "area") {
+        const area = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+        area.setAttribute("points", `${padding.left},${padding.top + plotHeight} ${pointList} ${width - padding.right},${padding.top + plotHeight}`);
+        area.setAttribute("class", "data-trend-area"); svg.append(area);
+    }
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("points", pointList); line.setAttribute("class", "data-trend-line"); svg.append(line);
+    points.forEach(point => {
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", point.x); circle.setAttribute("cy", point.y); circle.setAttribute("r", "4");
+        circle.setAttribute("class", "data-trend-point");
+        const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+        title.textContent = `${point.month}: ${point.value}%`;
+        circle.append(title); svg.append(circle);
+    });
+    const labels = document.createElement("div"); labels.className = "data-trend-labels";
+    points.forEach(point => {
+        const label = document.createElement("span"); label.textContent = `${point.month} · ${point.value}%`;
+        labels.append(label);
+    });
+    trend.append(svg, labels); chart.append(trend);
 }
 
 function resetReportingForm() {
     document.getElementById("reportingForm").reset();
     document.getElementById("reportingMonth").value = new Date().toISOString().slice(0, 7);
+    updateReportedStationsPreview();
     document.getElementById("saveReporting").textContent = "Save monthly status";
     document.getElementById("cancelReportingEdit").hidden = true;
 }
 
-function editReportingRecord(id) {
-    const item = reportingRecords.find((record) => record.reporting_status_id === id);
+function updateReportedStationsPreview() {
+    const month = document.getElementById("reportingMonth").value;
+    const uploaded = uploadedReportingByMonth.get(month);
+    document.getElementById("reportedStations").textContent = String(uploaded?.reported_stations || 0);
+    document.getElementById("reportedStationHelp").textContent = uploaded
+        ? "Unique stations with at least one uploaded reading"
+        : "No uploaded observations for this month yet";
+}
+
+function editReportingRecord(reportMonth) {
+    const item = reportingRecords.find((record) => record.report_month === reportMonth);
     if (!item) return;
     document.getElementById("reportingMonth").value = item.report_month;
-    document.getElementById("reportedStations").value = item.reported_stations;
+    updateReportedStationsPreview();
     document.getElementById("reportingNotes").value = item.notes || "";
     document.getElementById("nonReportedFile").value = "";
     document.getElementById("saveReporting").textContent = "Save changes";
@@ -197,6 +279,80 @@ async function downloadNonReportedFile(file) {
     URL.revokeObjectURL(link.href);
 }
 
+function refreshReportingDetailMonths() {
+    const select = document.getElementById("reportingDetailMonth");
+    const selectedMonth = select.value;
+    const months = [...new Set([
+        ...reportingRecords.map(item => item.report_month),
+        ...uploadedReportingByMonth.keys(),
+    ])].sort().reverse();
+    select.replaceChildren();
+    if (!months.length) {
+        const option = new Option("No uploaded reporting months", "");
+        option.disabled = true;
+        option.selected = true;
+        select.append(option);
+        return;
+    }
+    months.forEach(month => select.append(new Option(month, month)));
+    select.value = months.includes(selectedMonth) ? selectedMonth : months[0];
+}
+
+function refreshReportingDetailCategories(categories) {
+    const select = document.getElementById("reportingDetailCategory");
+    const selectedCategory = select.value;
+    select.replaceChildren(new Option("All categories", ""));
+    categories.forEach(category => select.append(new Option(category, category)));
+    select.value = categories.includes(selectedCategory) ? selectedCategory : "";
+}
+
+function renderReportingStationDetails(result) {
+    setMetric("reportingDetailReported", result.summary.reported);
+    setMetric("reportingDetailNonReported", result.summary.non_reported);
+    setMetric("reportingDetailMaintenance", result.summary.under_maintenance);
+    setMetric("reportingDetailSuspended", result.summary.suspended);
+    refreshReportingDetailCategories(result.categories || []);
+    const table = document.getElementById("reportingDetailTable");
+    table.replaceChildren();
+    if (!result.items.length) {
+        showTableMessage(table, 6, "No stations match these filters.");
+        return;
+    }
+    result.items.forEach(item => {
+        const row = table.insertRow();
+        appendCell(row, `${item.station_code} - ${item.station_name}`);
+        appendCell(row, item.district || "-");
+        appendCell(row, item.station_category);
+        appendCell(row, item.reporting_status);
+        appendCell(row, item.status);
+        appendCell(row, item.uploaded_readings ? "Yes" : "No");
+    });
+}
+
+async function loadReportingStationDetails() {
+    const month = document.getElementById("reportingDetailMonth").value;
+    const table = document.getElementById("reportingDetailTable");
+    const message = document.getElementById("reportingDetailMessage");
+    if (!month) {
+        showTableMessage(table, 6, "No reporting month is available from uploaded data.");
+        return;
+    }
+    const params = new URLSearchParams({report_month: month,
+        reporting_state: document.getElementById("reportingDetailState").value});
+    const category = document.getElementById("reportingDetailCategory").value;
+    if (category) params.set("station_category", category);
+    try {
+        const response = await apiFetch(`/reporting-status/stations?${params}`);
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to load station reporting details"));
+        const result = await response.json();
+        renderReportingStationDetails(result);
+        setMessage(message, (result.warnings || []).join(" "), result.warnings?.length ? "error" : "");
+    } catch (error) {
+        showTableMessage(table, 6, error.message);
+        setMessage(message, error.message, "error");
+    }
+}
+
 async function loadReportingStatus() {
     const response = await apiFetch("/reporting-status");
     if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to load reporting status"));
@@ -217,9 +373,12 @@ async function loadReportingStatus() {
     setMetric("currentClosed", result.closed_stations);
     setMetric("currentExpected", result.expected_stations);
     setMetric("currentPercentage", `${result.current_reporting_percent}%`);
-    document.getElementById("reportedStations").max = result.expected_stations;
+    uploadedReportingByMonth = new Map((result.uploaded_reporting || [])
+        .map(item => [item.report_month, item]));
+    updateReportedStationsPreview();
+    refreshReportingDetailMonths();
     document.getElementById("reportingLegacyNote").hidden = !reportingRecords.some(item => item.reporting_percent == null);
-    if (!reportingRecords.length) showTableMessage(table, canManageReporting ? 12 : 11, "No monthly reporting status recorded.");
+    if (!reportingRecords.length) showTableMessage(table, canManageReporting ? 13 : 12, "No monthly reporting status recorded.");
     reportingRecords.forEach((item) => {
         const row = document.createElement("tr");
         row.className = "reporting-record-row";
@@ -234,7 +393,10 @@ async function loadReportingStatus() {
         monthCell.append(toggleButton);
         [item.operational_stations ?? "-", item.under_maintenance_stations ?? "-",
             item.suspended_stations ?? "-",
-            item.expected_stations ?? "-", item.reported_stations, item.pending_stations ?? "-",
+            item.expected_stations ?? "-", item.reported_stations]
+            .forEach((value) => appendCell(row, value));
+        appendCell(row, item.reporting_source || "Manual historical count");
+        [item.pending_stations ?? "-",
             item.reporting_percent == null ? "-" : `${item.reporting_percent}%`]
             .forEach((value) => appendCell(row, value));
         const fileCell = document.createElement("td");
@@ -256,14 +418,17 @@ async function loadReportingStatus() {
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "secondary-button compact-button";
-            edit.textContent = "Edit";
-            edit.addEventListener("click", () => editReportingRecord(item.reporting_status_id));
-            const remove = document.createElement("button");
-            remove.type = "button";
-            remove.className = "danger-button compact-button";
-            remove.textContent = "Delete";
-            remove.addEventListener("click", () => deleteReportingRecord(item.reporting_status_id));
-            actions.append(edit, remove);
+            edit.textContent = item.reporting_status_id == null ? "Add note" : "Edit";
+            edit.addEventListener("click", () => editReportingRecord(item.report_month));
+            actions.append(edit);
+            if (item.reporting_status_id != null) {
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "danger-button compact-button";
+                remove.textContent = "Delete";
+                remove.addEventListener("click", () => deleteReportingRecord(item.reporting_status_id));
+                actions.append(remove);
+            }
             row.appendChild(actions);
         }
         table.appendChild(row);
@@ -274,7 +439,7 @@ async function loadReportingStatus() {
         toggleButton.setAttribute("aria-controls", detailRow.id);
         detailRow.hidden = true;
         const detailCell = detailRow.insertCell();
-        detailCell.colSpan = canManageReporting ? 12 : 11;
+        detailCell.colSpan = canManageReporting ? 13 : 12;
         const content = document.createElement("div");
         content.className = "reporting-history-content";
         detailCell.append(content);
@@ -296,6 +461,7 @@ async function loadReportingStatus() {
         else openReportingMonth = null;
     }
     renderReportingChart(reportingRecords);
+    await loadReportingStationDetails();
     if (document.getElementById("reportingAuditOverview").open) await loadReportingHistory();
 }
 
@@ -337,24 +503,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     updateHistorySort();
     resetReportingForm();
     document.getElementById("cancelReportingEdit").addEventListener("click", resetReportingForm);
+    document.getElementById("reportingMonth").addEventListener("change", updateReportedStationsPreview);
+    document.getElementById("reportingDetailMonth").addEventListener("change", loadReportingStationDetails);
+    document.getElementById("reportingDetailCategory").addEventListener("change", loadReportingStationDetails);
+    document.getElementById("reportingDetailState").addEventListener("change", loadReportingStationDetails);
+    document.querySelectorAll("[data-reporting-state]").forEach(button => button.addEventListener("click", () => {
+        document.getElementById("reportingDetailState").value = button.dataset.reportingState;
+        loadReportingStationDetails();
+    }));
+    document.getElementById("reportingChartType").addEventListener("change", () => {
+        renderReportingChart(reportingRecords);
+    });
     document.getElementById("reportingForm").addEventListener("submit", async (event) => {
         event.preventDefault();
         const message = document.getElementById("reportingMessage");
         const month = document.getElementById("reportingMonth").value;
         const file = document.getElementById("nonReportedFile").files[0];
-        const previous = reportingRecords.find(item => item.report_month === month);
-        const requiresEditReason = Boolean(previous || (file && previous?.non_reported_file));
-        const editReason = requiresEditReason ? await requestEditReason() : null;
-        if (requiresEditReason && !editReason) return;
         setMessage(message, "Saving...");
         const response = await apiFetch("/reporting-status", {
             method: "POST",
-            editReason,
-            requiresEditReason: false,
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
                 report_month: month,
-                reported_stations: Number(document.getElementById("reportedStations").value),
                 notes: document.getElementById("reportingNotes").value.trim() || null
             })
         });
@@ -365,8 +535,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (file) {
             const upload = await apiFetch(`/reporting-status/non-reported-file?report_month=${encodeURIComponent(month)}&filename=${encodeURIComponent(file.name)}`, {
                 method: "POST",
-                editReason,
-                requiresEditReason: false,
                 headers: {"Content-Type": file.type || "application/octet-stream"},
                 body: file
             });

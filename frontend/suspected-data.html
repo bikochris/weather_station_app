@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Quality Control | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Quality Control | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261028district-table">
 </head>
 <body>
     <header class="app-header">
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a href="index.html">Home</a>
@@ -55,26 +55,8 @@
 
                 <div class="field">
                     <label for="issue">Measurement</label>
-                    <select id="issue" required>
-                        <option value="">Select a measurement</option>
-                        <option value="Air Temperature">Air Temperature</option>
-                        <option value="Relative Humidity">Relative Humidity</option>
-                        <option value="Atmospheric Pressure">Atmospheric Pressure</option>
-                        <option value="Wind Speed">Wind Speed</option>
-                        <option value="Wind Direction">Wind Direction</option>
-                        <option value="Rainfall">Rainfall</option>
-                        <option value="Solar Radiation">Solar Radiation</option>
-                        <option value="Soil Temperature">Soil Temperature</option>
-                        <option value="Visibility">Visibility</option>
-                        <option value="Cloud Cover">Cloud Cover</option>
-                        <option value="Dew Point">Dew Point</option>
-                        <option value="Evaporation">Evaporation</option>
-                        <option value="Sunshine Duration">Sunshine Duration</option>
-                        <option value="Upper-air Temperature">Upper-air Temperature</option>
-                        <option value="Upper-air Humidity">Upper-air Humidity</option>
-                        <option value="Upper-air Pressure">Upper-air Pressure</option>
-                        <option value="Radar Reflectivity">Radar Reflectivity</option>
-                        <option value="Other measurement">Other measurement</option>
+                    <select id="issue" required disabled>
+                        <option value="">Select a station first</option>
                     </select>
                 </div>
 
@@ -125,6 +107,7 @@
                     <select id="maintenanceOutcome" required>
                         <option value="">Select an outcome</option>
                         <option value="Under Maintenance">Under Maintenance</option>
+                        <option value="Maintenance Completed">Maintenance completed — QC review pending</option>
                         <option value="Solved">Solved</option>
                         <option value="Not Solved">Not Solved</option>
                         <option value="Not Maintained">Not Maintained</option>
@@ -199,18 +182,22 @@
                 </div>
                 <div class="filter-bar">
                     <div class="field filter-field">
-                        <label for="suspectedDateFrom">Reported from</label>
-                        <input type="date" id="suspectedDateFrom">
-                    </div>
-                    <div class="field filter-field">
-                        <label for="suspectedDateTo">Reported to</label>
-                        <input type="date" id="suspectedDateTo">
+                        <label for="categoryFilter">Station category</label>
+                        <select id="categoryFilter"><option value="">All categories</option></select>
                     </div>
                     <div class="field filter-field">
                         <label for="stationFilter">Station</label>
                         <select id="stationFilter">
                             <option value="">All stations</option>
                         </select>
+                    </div>
+                    <div class="field filter-field">
+                        <label for="suspectedDateFrom">Reported from</label>
+                        <input type="date" id="suspectedDateFrom">
+                    </div>
+                    <div class="field filter-field">
+                        <label for="suspectedDateTo">Reported to</label>
+                        <input type="date" id="suspectedDateTo">
                     </div>
                     <div class="field filter-field status-filter-field">
                         <label for="statusFilter">Status</label>
@@ -222,6 +209,31 @@
                         </select>
                     </div>
                     <button class="secondary-button" type="button" id="refreshSuspectedData">Refresh</button>
+                </div>
+            </div>
+
+            <div class="qc-district-panel" aria-labelledby="qcDistrictHeading">
+                <div class="qc-district-heading">
+                    <div>
+                        <h3 id="qcDistrictHeading">QC records by district</h3>
+                        <p>Counts follow the current QC filters and include all matching pages. Choose a district to view its records.</p>
+                    </div>
+                    <div class="qc-district-controls">
+                        <label for="qcDistrictSort">Sort districts</label>
+                        <select id="qcDistrictSort">
+                            <option value="count-desc">Most QC records</option>
+                            <option value="count-asc">Fewest QC records</option>
+                            <option value="name-asc">District A–Z</option>
+                            <option value="name-desc">District Z–A</option>
+                        </select>
+                        <button class="secondary-button" id="qcDistrictClear" type="button" hidden>All districts</button>
+                    </div>
+                </div>
+                <div class="table-wrap qc-district-table-wrap">
+                    <table class="qc-district-table">
+                        <thead><tr><th scope="col">District</th><th scope="col">QC records</th></tr></thead>
+                        <tbody id="qcDistrictCounts" aria-live="polite"></tbody>
+                    </table>
                 </div>
             </div>
 
@@ -248,6 +260,7 @@
                     <thead>
                         <tr>
                             <th data-sort="station">Station</th>
+                            <th data-sort="district">District</th>
                             <th data-sort="measurement">Measurement</th>
                             <th data-sort="description">Description</th>
                             <th data-sort="reported_by">Reported by</th>
@@ -256,6 +269,7 @@
                             <th data-sort="maintenance_findings">Maintenance findings</th>
                             <th data-sort="how_solved">How solved</th>
                             <th data-sort="maintenance_outcome">Maintenance outcome</th>
+                            <th data-sort="maintenance_recommendation">Recommendation</th>
                             <th data-sort="way_forward">Way forward</th>
                             <th data-sort="resolved_by">Resolved by</th>
                             <th data-sort="resolved_at">Resolved at</th>
@@ -268,7 +282,7 @@
                         </tr>
                     </thead>
                     <tbody id="suspectedDataTable">
-                        <tr><td colspan="18">Loading QC records...</td></tr>
+                        <tr><td colspan="20">Loading QC records...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -302,6 +316,7 @@
 
     <script src="js/config.js"></script>
     <script src="js/api.js?v=20261014dataupload"></script>
-    <script src="js/suspected-data.js?v=20261012panels"></script>
+    <script src="js/observation-workspace.js?v=20261017workspace"></script>
+    <script src="js/suspected-data.js?v=20261118maintenance-recommendation"></script>
 </body>
 </html>

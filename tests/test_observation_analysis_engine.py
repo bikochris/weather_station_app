@@ -4,7 +4,7 @@ import sqlite3
 import unittest
 from datetime import datetime, timedelta
 
-from backend.observation_analysis_engine import comparisons, monitoring
+from backend.observation_analysis_engine import comparisons, monitoring, rainfall_records
 
 
 class ObservationAnalysisTests(unittest.TestCase):
@@ -268,12 +268,40 @@ class ObservationAnalysisTests(unittest.TestCase):
         aws = next(r for r in result["daily_max"] if r["station_code"] == "A")
         self.assertEqual((aws["value"], aws["time"], aws["element"], aws["automatic_count"]),
                          (143, "2026-01-01 00:00", "1107", 143))
+        self.assertAlmostEqual(aws["availability_percent"], 100 * 143 / 144)
+        self.assertEqual(next(r for r in result["daily_max"] if r["station_code"] == "M")["availability_percent"], 100)
         self.assertTrue(aws["partial_day"])
         self.assertEqual(result["wind_max"][1]["time"], "2026-01-01 09:00")
         self.assertEqual(result["summary"]["max_wind"], 3)
         self.assertEqual(result["wind_max"][1]["element"], "1092")
+        self.assertEqual(result["wind_max"][1]["availability_percent"], 100 / 32)
         self.assertEqual(len(result["daily_rows"]), 2)
         self.assertEqual({r["element"] for r in result["series"]}, {"5", "1107", "1092"})
+
+    def test_manual_wind_coverage_uses_daylight_hours(self):
+        self.put("M", "196", "2026-01-01 09:00", 4)
+        self.put("M", "196", "2026-01-01 23:00", 8)
+        result = monitoring(self.conn, [self.stations[0]], "2026-01-01 00:00", "2026-01-02 08:00")
+        self.assertEqual(result["wind_max"][0]["value"], 8)
+        self.assertAlmostEqual(result["wind_max"][0]["availability_percent"], 100 / 15)
+
+    def test_latest_rainfall_includes_zero_and_accumulation_uses_met_days(self):
+        for stamp, value in (("2026-10-01 08:00", 2), ("2026-10-01 12:00", 7),
+                             ("2026-10-02 08:00", 3)):
+            self.put("M", "5", stamp, value)
+        for stamp, value in (("2026-10-01 07:50", 100), ("2026-10-01 08:00", 1),
+                             ("2026-10-02 07:50", 2), ("2026-10-02 08:00", 4),
+                             ("2026-10-03 07:50", 5), ("2026-10-03 08:00", 0)):
+            self.put("A", "1107", stamp, value)
+        latest = rainfall_records(self.conn, self.stations, "latest")["rows"]
+        self.assertEqual([(r["station_code"], r["time"], r["value"]) for r in latest],
+                         [("A", "2026-10-03 08:00", 0), ("M", "2026-10-02 08:00", 3)])
+        before = self.conn.total_changes
+        total = rainfall_records(self.conn, self.stations, "accumulation",
+                                 "2026-10-01 00:00", "2026-10-03 00:00")["rows"]
+        self.assertEqual([(r["station_code"], r["value"], r["count"]) for r in total],
+                         [("A", 12, 4), ("M", 10, 2)])
+        self.assertEqual(self.conn.total_changes, before)
 
     def test_monitoring_zero_invalid_missing_and_negative(self):
         for element, value in (("1107", -5), ("1092", -2), ("5", 0), ("196", 0)):

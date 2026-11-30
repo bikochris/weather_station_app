@@ -400,6 +400,41 @@ def geographic_monitoring(conn, stations, start, end, *, max_source_rows=5000000
     return dict(daily_rows=rainfall, series=wind, warnings=sorted(reader.warnings))
 
 
+def rainfall_records(conn, stations, mode, start=None, end=None, *, max_source_rows=5000000):
+    """Latest numeric rainfall or totals over inclusive meteorological days."""
+    if mode not in {"latest", "accumulation"}:
+        raise ValueError("Unknown rainfall record mode")
+    if mode == "accumulation":
+        if start is None or end is None:
+            raise ValueError("Choose both start and end days for rainfall accumulation")
+        begin, stop = datetime.fromisoformat(start), datetime.fromisoformat(end)
+        if begin.tzinfo or stop.tzinfo or begin >= stop:
+            raise ValueError("Start day must be before the end of the selected interval")
+        reader = _Reader(conn, begin, stop, max_source_rows)
+    rows = []
+    for station in stations:
+        code = str(station["station_code"])
+        name = station.get("station_name", code)
+        for element in ("5", "1107"):
+            if mode == "latest":
+                found = conn.execute(
+                    "SELECT stamp,value FROM observations WHERE station=? AND element=? "
+                    "ORDER BY stamp DESC LIMIT 1", (code, element)).fetchone()
+                if found is None or not isinstance(found[1], Real) or not math.isfinite(found[1]):
+                    continue
+                rows.append(dict(station_code=code, station_name=name, district=station.get("district"), element=element,
+                                 time=found[0], value=float(found[1]), count=1))
+                continue
+            reader.cache.clear()
+            readings = reader.read(code, element, daily=element == "5", meteorological=element == "1107")
+            values = list(_daily_manual(readings, reader).values()) if element == "5" else list(readings.values())
+            if values:
+                rows.append(dict(station_code=code, station_name=name, district=station.get("district"), element=element,
+                                 time=_stamp(begin), value=math.fsum(values), count=len(values)))
+    rows.sort(key=lambda row: (row["station_name"].casefold(), row["station_code"], row["element"]))
+    return dict(rows=rows, warnings=sorted(reader.warnings) if mode == "accumulation" else [])
+
+
 def monitoring(conn, stations, start, end, period="day", minutes=60, *, max_rows=100000,
                max_source_rows=5000000):
     """Return rain_rows, daily_max, wind_max, series, summary and warnings.
@@ -423,13 +458,14 @@ def monitoring(conn, stations, start, end, period="day", minutes=60, *, max_rows
         reader.cache.clear()
         code = str(station["station_code"])
         name = station.get("station_name", code)
+        district = station.get("district")
         rains = {element: reader.read(code, element, daily=element == "5") for element in ("5", "1107")}
         daily_auto = reader.read(code, "1107", meteorological=True)
         winds = {element: {time: value for time, value in reader.read(code, element).items() if time.minute == 0}
                  for element in ("196", "1092")}
         manual_daily = _daily_manual(rains["5"], reader)
         latest_manual_times = {time.date(): time for time in rains["5"]}
-        station_daily = [{"station_code": code, "station_name": name, "element": "5",
+        station_daily = [{"station_code": code, "station_name": name, "district": district, "element": "5",
                           "time": _stamp(day), "value": value, "automatic_count": 0,
                           "manual_count": 1, "expected_automatic": 0, "complete": True, "partial_day": False}
                          for day, value in manual_daily.items()]
@@ -440,7 +476,7 @@ def monitoring(conn, stations, start, end, period="day", minutes=60, *, max_rows
             raise ValueError("Too many result rows; narrow the range")
         for day in aws_days:
             value, count, complete = _daily_auto(daily_auto, day, start, end, "sum")
-            station_daily.append({"station_code": code, "station_name": name, "element": "1107",
+            station_daily.append({"station_code": code, "station_name": name, "district": district, "element": "1107",
                                "time": _stamp(day), "value": value, "automatic_count": count,
                                "expected_automatic": 144, "complete": complete, "partial_day": not complete})
         daily_rows.extend(station_daily)
@@ -450,15 +486,25 @@ def monitoring(conn, stations, start, end, period="day", minutes=60, *, max_rows
                            key=lambda r: (r["time"], r["element"]))
         highest = max(available, key=lambda r: r["value"], default=None)
         trusted = [r["value"] for r in available]
-        daily_max.append({**(highest or {"station_code": code, "station_name": name, "value": None,
+        daily_max.append({**(highest or {"station_code": code, "station_name": name, "district": district, "value": None,
                                        "time": None, "element": None, "automatic_count": 0,
                                        "expected_automatic": 144, "complete": False, "partial_day": True}),
-                          "trusted_value": max(trusted) if trusted else None})
+                          "trusted_value": max(trusted) if trusted else None,
+                          "availability_percent": (100.0 * (highest["manual_count"] if highest["element"] == "5" else highest["automatic_count"]) /
+                                                   (1 if highest["element"] == "5" else highest["expected_automatic"])) if highest else None})
         speeds = sorted((time, element, value) for element, stream in winds.items() for time, value in stream.items())
         peak = max(speeds, key=lambda item: item[2], default=None)
-        wind_max.append({"station_code": code, "station_name": name,
+        first_hour = start.replace(minute=0, second=0, microsecond=0)
+        if first_hour < start:
+            first_hour += _HOUR
+        wind_hours = sum(1 for hour in _ticks(first_hour, end, _HOUR, max_source_rows)
+                         if peak is None or peak[1] != "196" or 6 <= hour.hour <= 18)
+        peak_stream = winds[peak[1]] if peak else {}
+        scheduled_wind_readings = sum(1 for hour in peak_stream if peak[1] != "196" or 6 <= hour.hour <= 18)
+        wind_max.append({"station_code": code, "station_name": name, "district": district,
                          "value": peak[2] if peak else None, "time": _stamp(peak[0]) if peak else None,
-                         "element": peak[1] if peak else None})
+                         "element": peak[1] if peak else None,
+                         "availability_percent": 100.0 * scheduled_wind_readings / wind_hours if wind_hours and peak else None})
         for element, stream in rains.items():
             for time, value in stream.items():
                 if value != 0:

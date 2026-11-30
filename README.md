@@ -1,4 +1,4 @@
-# Station Operations
+# Weather Stations Management System
 
 Station registry, maintenance planning, inspections, equipment inventory, reporting,
 team discussions, shared documents, and agenda tracking for an observation network.
@@ -26,6 +26,17 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 Open `http://127.0.0.1:8000/app/login.html`. The first account receives the Admin role.
 See `DEPLOYMENT.md` for network and hosted deployments.
+
+## Station QR codes
+
+Open **Stations** and use a station's **QR** button, or **QR labels** to download a
+printable PDF for every station. Set the server address to a URL reachable from
+the scanning phone. `localhost` and `127.0.0.1` work only on the server computer;
+for network use, run Uvicorn with `--host 0.0.0.0` and use the computer's network
+address or a deployed HTTPS domain. Scanning opens a login-free, read-only station
+view that asks for the station ID printed on the label. Station IDs are not secret;
+the public view omits contact numbers, volunteer identities, and other personal
+details. The full editable profile still requires an account.
 
 ## Activity And Notifications
 

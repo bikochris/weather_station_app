@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Station profile | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261022qr">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="css/station-profile.css?v=20261019photoframes">
+</head>
+<body class="station-profile-page">
+    <header class="app-header">
+        <div class="header-inner">
+            <div><p class="eyebrow">Operations</p><h1>Weather Stations Management System</h1></div>
+            <nav aria-label="Primary navigation"><a href="index.html">Home</a><a class="active" href="stations.html">Stations</a><a href="station-instruments.html">Station instruments</a></nav>
+            <div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div>
+        </div>
+    </header>
+    <main class="profile-main">
+        <a class="profile-back" href="stations.html">&larr; All stations</a>
+        <div class="profile-heading">
+            <div><p class="eyebrow">Station profile</p><h2 id="profileTitle">Loading station...</h2><p id="profileSubtitle"></p></div>
+            <div class="profile-heading-actions"><button id="profileQrButton" type="button" class="secondary-button compact-button" hidden>QR code</button><span id="profileStatus" class="profile-status"></span></div>
+        </div>
+        <p id="profileError" class="message" role="alert"></p>
+        <dl class="profile-overview" aria-label="Station overview">
+            <div><dt>District</dt><dd id="profileDistrict">-</dd></div>
+            <div><dt>Elevation</dt><dd id="profileElevation">-</dd></div>
+            <div><dt>Uploaded readings</dt><dd id="profileReadingCount">-</dd></div>
+            <div><dt>Latest availability</dt><dd id="profileAvailability">-</dd></div>
+        </dl>
+        <div class="profile-body">
+        <nav class="profile-jump" aria-label="Profile sections">
+            <span class="profile-jump-label">On this page</span>
+            <a href="#profileLocation">Station and site</a><a href="#profilePhotos">Photos</a><a href="#profileObservations">Observations</a><a href="#profilePerformance">Performance</a><a href="#profileInstruments">Instruments</a><a href="#profileMaintenance">Maintenance</a><a href="#profileInspections">Inspections</a><a href="#profileQuality">Data quality</a><a href="#profileAudits">Audits</a><a href="#profilePeople">People</a>
+        </nav>
+        <div class="profile-content">
+        <section id="profileLocation" class="profile-section">
+            <div class="profile-section-heading"><div><p class="profile-section-index">01 / Registry</p><h3>Station and site</h3></div></div>
+            <div class="profile-location-grid"><dl id="profileFacts" class="profile-facts"></dl><div class="profile-map-wrap"><div id="profileMap" class="profile-map" aria-label="Station location on map"></div><div id="profileMapMeta" class="profile-map-meta"></div></div></div>
+            <div id="profileColocated"></div>
+            <div class="profile-site-contact">
+                <div class="profile-contact-heading"><h4>Site contacts</h4><button id="profileContactAdd" type="button" class="secondary-button compact-button" hidden>Add contact</button></div>
+                <p id="profileContactEmpty" class="profile-note">Loading contacts...</p>
+                <div id="profileContactList" class="profile-contact-list"></div>
+                <form id="profileContactForm" class="profile-contact-form" hidden><div class="field"><label for="profileContactFunctionInput">Function</label><input id="profileContactFunctionInput" maxlength="100" required></div><div class="field"><label for="profileContactNameInput">Name</label><input id="profileContactNameInput" maxlength="100" required></div><div class="field"><label for="profileContactNumberInput">Contact number</label><input id="profileContactNumberInput" type="tel" maxlength="50" required></div><div class="profile-contact-actions"><button id="profileContactSave" type="submit">Save contact</button><button id="profileContactCancel" type="button" class="secondary-button">Cancel</button></div></form>
+                <p id="profileContactMessage" class="profile-note" role="status" aria-live="polite"></p>
+            </div>
+        </section>
+        <section id="profilePhotos" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">02 / Visual record</p><h3>Station photos</h3></div><span id="profilePhotoCount" class="profile-photo-count">0 / 1 photos</span></div><p id="profilePhotoMessage" class="profile-note" role="status" aria-live="polite"></p><div id="profilePhotoGrid" class="profile-photo-grid"></div></section>
+        <section id="profileObservations" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">03 / Data</p><h3>Uploaded observations</h3></div><a href="station-performance-upload.html">Data upload &rarr;</a></div><p id="profileObservationsSummary" class="profile-note">Loading...</p><div id="profileObservationsContent"></div></section>
+        <section id="profilePerformance" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">04 / Data</p><h3>Performance</h3></div><a href="station-performance.html">Performance records &rarr;</a></div><div class="profile-performance-groups"><div><h4>Monthly performance records</h4><div id="profilePerformanceContent"></div></div><div><h4>Data availability from uploads</h4><div id="profileUploadPerformance"></div></div></div></section>
+        <section id="profileInstruments" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">05 / Assets</p><h3>Installed instruments</h3></div><a href="station-instruments.html">Instrument inventory &rarr;</a></div><div id="profileInstrumentsContent"></div></section>
+        <section id="profileMaintenance" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">06 / Operations</p><h3>Maintenance</h3></div><a href="maintenance.html">Maintenance records &rarr;</a></div><div id="profileMaintenanceContent"></div></section>
+        <section id="profileInspections" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">07 / Operations</p><h3>Inspections</h3></div><a href="station-inspections.html">Inspection records &rarr;</a></div><div id="profileInspectionsContent"></div></section>
+        <section id="profileQuality" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">08 / Quality</p><h3>Data quality issues</h3></div><a href="suspected-data.html">QC records &rarr;</a></div><div id="profileQualityContent"></div></section>
+        <section id="profileAudits" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">09 / Governance</p><h3>Audit findings</h3></div><span><a href="internal-audit.html">Internal audit &rarr;</a> &middot; <a href="external-audit.html">External audit &rarr;</a></span></div><div class="profile-columns"><div><h4>Internal audit</h4><div id="profileInternalAudits"></div></div><div><h4>External audit</h4><div id="profileExternalAudits"></div></div></div></section>
+        <section id="profilePeople" class="profile-section"><div class="profile-section-heading"><div><p class="profile-section-index">10 / People</p><h3>People at this station</h3></div></div><div class="profile-columns"><div><h4>Visitors</h4><div id="profileVisitors"></div></div><div id="profileVolunteerBlock" hidden><h4>Station volunteers</h4><div id="profileVolunteers"></div></div></div></section>
+        </div>
+        </div>
+    </main>
+    <script src="js/config.js"></script><script src="js/api.js?v=20261017profile"></script>
+    <script src="js/station-qr.js?v=20261022"></script>
+    <script src="vendor/leaflet/leaflet.js"></script><script src="js/station-profile.js?v=20261114audits"></script>
+</body>
+</html>

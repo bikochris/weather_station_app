@@ -35,10 +35,31 @@ async function loadAuthState() {
 
 
 document.addEventListener("DOMContentLoaded", () => {
+    const loginPassword = document.getElementById("loginPassword");
+    const togglePassword = document.getElementById("toggleLoginPassword");
+    togglePassword.addEventListener("click", () => {
+        const visible = loginPassword.type === "password";
+        loginPassword.type = visible ? "text" : "password";
+        togglePassword.textContent = visible ? "Hide" : "Show";
+        togglePassword.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+        togglePassword.setAttribute("aria-pressed", String(visible));
+        loginPassword.focus();
+    });
+    loginPassword.addEventListener("keyup", event => {
+        document.getElementById("capsLockNotice").hidden = !event.getModifierState("CapsLock");
+    });
+    loginPassword.addEventListener("blur", () => {
+        document.getElementById("capsLockNotice").hidden = true;
+    });
     document.getElementById("loginForm").addEventListener("submit", async (event) => {
         event.preventDefault();
         const message = document.getElementById("loginMessage");
-        setMessage(message, "Signing in...");
+        const submit = document.getElementById("loginSubmit");
+        if (submit.disabled) return;
+        submit.disabled = true;
+        submit.classList.add("is-loading");
+        submit.querySelector(".auth-submit-label").textContent = "Signing in";
+        setMessage(message, "");
 
         try {
             const response = await fetch(`${API_URL}/auth/login`, {
@@ -62,6 +83,10 @@ document.addEventListener("DOMContentLoaded", () => {
             window.location.href = "index.html";
         } catch (error) {
             setMessage(message, error.message, "error");
+        } finally {
+            submit.disabled = false;
+            submit.classList.remove("is-loading");
+            submit.querySelector(".auth-submit-label").textContent = "Sign in";
         }
     });
 

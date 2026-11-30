@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ISO 9001:2015 | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261130iso9001hub">
+</head>
+<body class="iso-9001-page">
+    <header class="app-header">
+        <div class="header-inner">
+            <div>
+                <p class="eyebrow">Quality management</p>
+                <h1>Weather Stations Management System</h1>
+            </div>
+            <nav aria-label="Primary navigation">
+                <a href="index.html">Home</a>
+                <a href="stations.html">Stations</a>
+                <a href="sites.html">Sites</a>
+                <a href="maintenance.html">Maintenance</a>
+                <a href="station-inspections.html">Inspections</a>
+                <a href="suspected-data.html">QC</a>
+                <a href="internal-audit.html">Internal audit</a>
+                <a href="external-audit.html">External audit</a>
+                <a href="station-instruments.html">Station instruments</a>
+                <a class="active" href="iso-9001.html">ISO 9001:2015</a>
+                <a href="reporting-status.html">Reporting</a>
+                <a href="kpi.html">Dashboard</a>
+                <a href="search.html">Search</a>
+                <a class="user-directory-access" href="users.html" hidden>Users</a>
+            </nav>
+            <div class="user-menu">
+                <span><strong data-user-name></strong><small data-user-department></small></span>
+                <button class="header-button" type="button" data-logout>Sign out</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="iso-9001-main">
+        <section class="iso-hero" aria-labelledby="isoPageTitle">
+            <div>
+                <p class="eyebrow">Quality management systems</p>
+                <h2 id="isoPageTitle">ISO 9001:2015</h2>
+                <p class="iso-lead">A practical guide to the quality-management requirements in the RSB-adopted ISO 9001:2015 standard, including the 2024 climate-action amendment.</p>
+            </div>
+            <aside class="iso-source-card" aria-label="About this guide">
+                <strong>Use this page as a guide</strong>
+                <p>This is a plain-language summary, not the controlled standard or proof of conformity. Use the licensed RSB/ISO document when applying or auditing a requirement.</p>
+            </aside>
+        </section>
+
+        <nav class="iso-jump-nav" aria-label="ISO 9001 guide sections">
+            <a href="#foundations">Foundations</a>
+            <a href="#clauses">Clauses 1-10</a>
+            <a href="#amendment">Climate amendment</a>
+            <a href="#annexes">Annexes</a>
+            <a href="#implementation">Implementation checklist</a>
+        </nav>
+
+        <section class="iso-workbench" aria-labelledby="isoWorkbenchHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">Quality workspace</p>
+                    <h2 id="isoWorkbenchHeading">Find requirements and connect evidence</h2>
+                </div>
+                <p>Use the search to focus the guide, then open the related workspace to collect or review evidence.</p>
+            </div>
+            <div class="iso-workbench-grid">
+                <div class="iso-search-panel">
+                    <label for="isoGuideSearch">Search this ISO guide</label>
+                    <input id="isoGuideSearch" type="search" placeholder="For example: audit, risk, document, calibration" autocomplete="off">
+                    <p id="isoGuideSearchStatus" class="iso-search-status" role="status">Showing all guide topics.</p>
+                </div>
+                <div class="iso-readiness-panel">
+                    <div>
+                        <p class="iso-readiness-label">Personal readiness checklist</p>
+                        <strong id="isoReadinessLabel">0 of 7 starting actions complete</strong>
+                    </div>
+                    <progress id="isoReadinessProgress" max="7" value="0">0%</progress>
+                    <button id="isoReadinessReset" type="button" class="secondary-button">Reset checklist</button>
+                    <small>Saved only in this browser. It is not an audit record or proof of ISO conformity.</small>
+                </div>
+            </div>
+            <div class="iso-evidence-grid" aria-label="Related application workspaces">
+                <a href="documents.html"><strong>Controlled documents</strong><span>Clause 7.5 - manage, approve, protect, and retrieve documented information.</span></a>
+                <a href="station-instruments.html"><strong>Measurement resources</strong><span>Clause 7.1.5 - trace instruments, calibration status, and suitability for use.</span></a>
+                <a href="maintenance.html"><strong>Controlled operations</strong><span>Clause 8 - record servicing, actions, and recommendations for operational assets.</span></a>
+                <a href="suspected-data.html"><strong>Nonconformity and correction</strong><span>Clauses 8.7 and 10.2 - investigate issues, assign action, and review outcomes.</span></a>
+                <a href="internal-audit.html"><strong>Internal audit</strong><span>Clause 9.2 - plan impartial audits, record findings, and follow corrective action.</span></a>
+                <a href="external-audit.html"><strong>External audit</strong><span>Clause 9.2 / 10.2 - retain external findings separately and verify closure.</span></a>
+                <a href="reporting-status.html"><strong>Performance monitoring</strong><span>Clause 9.1 - use reporting status and trend information as quality evidence.</span></a>
+                <a href="data-counts.html"><strong>Measurement and analysis</strong><span>Clauses 7.1.5 and 9.1 - review the availability and volume of uploaded observations.</span></a>
+            </div>
+        </section>
+
+        <section id="foundations" class="iso-section" aria-labelledby="foundationsHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">How the standard works</p>
+                    <h2 id="foundationsHeading">Foundations of the quality management system</h2>
+                </div>
+                <p>ISO 9001 applies to any organization that needs consistent products or services, compliance with applicable requirements, and stronger customer satisfaction.</p>
+            </div>
+            <div class="iso-foundation-grid">
+                <article class="iso-foundation-card" data-iso-searchable>
+                    <h3>Seven quality principles</h3>
+                    <ol class="iso-principles">
+                        <li>Customer focus</li>
+                        <li>Leadership</li>
+                        <li>Engagement of people</li>
+                        <li>Process approach</li>
+                        <li>Improvement</li>
+                        <li>Evidence-based decisions</li>
+                        <li>Relationship management</li>
+                    </ol>
+                </article>
+                <article class="iso-foundation-card" data-iso-searchable>
+                    <h3>Process approach</h3>
+                    <p>Define the processes needed to deliver results, their inputs and outputs, how they connect, who is responsible, what resources they need, how they are measured, and how they improve.</p>
+                </article>
+                <article class="iso-foundation-card" data-iso-searchable>
+                    <h3>PDCA cycle</h3>
+                    <div class="iso-pdca" aria-label="Plan, Do, Check, Act">
+                        <span><strong>Plan</strong> Set objectives, resources, risks and controls.</span>
+                        <span><strong>Do</strong> Operate the planned processes.</span>
+                        <span><strong>Check</strong> Monitor, measure, analyse and report.</span>
+                        <span><strong>Act</strong> Improve performance and the system.</span>
+                    </div>
+                </article>
+                <article class="iso-foundation-card" data-iso-searchable>
+                    <h3>Risk-based thinking</h3>
+                    <p>Consider uncertainty while planning. Take proportionate action to prevent poor outcomes, protect conformity, and make use of opportunities. The standard does not require one formal risk-management method.</p>
+                </article>
+            </div>
+        </section>
+
+        <section id="clauses" class="iso-section" aria-labelledby="clausesHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">Requirements summary</p>
+                    <h2 id="clausesHeading">Clauses 1 to 10</h2>
+                </div>
+                <p>Clauses 4 to 10 contain the operational management-system requirements. Clauses 1 to 3 establish its purpose, vocabulary, and reference base.</p>
+            </div>
+
+            <div class="iso-clause-grid">
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">1</p>
+                    <h3>Scope</h3>
+                    <p>Use the quality management system to consistently meet customer, legal, regulatory, and organizational requirements while improving customer satisfaction. The standard is generic: it can apply to any type or size of organization.</p>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">2 &amp; 3</p>
+                    <h3>References and terms</h3>
+                    <p>Use ISO 9000:2015 as the normative source for quality-management fundamentals and definitions. Apply its vocabulary consistently in the organization’s own context.</p>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">4</p>
+                    <h3>Context of the organization</h3>
+                    <ul>
+                        <li>Identify and review internal and external issues that affect the QMS.</li>
+                        <li>Determine relevant interested parties and their relevant requirements.</li>
+                        <li>Set and maintain the QMS scope, including any justified non-applicable requirements.</li>
+                        <li>Define QMS processes, interactions, controls, resources, responsibilities, risks, measures, and improvement.</li>
+                    </ul>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">5</p>
+                    <h3>Leadership</h3>
+                    <ul>
+                        <li>Top management is accountable for QMS effectiveness and integration into business processes.</li>
+                        <li>Maintain customer focus and make resources available.</li>
+                        <li>Establish, communicate, and apply a suitable quality policy.</li>
+                        <li>Assign and communicate responsibilities and authorities for QMS performance.</li>
+                    </ul>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">6</p>
+                    <h3>Planning</h3>
+                    <ul>
+                        <li>Identify risks and opportunities from context and interested-party requirements.</li>
+                        <li>Plan actions, embed them in processes, and evaluate whether they work.</li>
+                        <li>Set measurable quality objectives, assign owners and resources, set due dates, and evaluate results.</li>
+                        <li>Plan QMS changes without weakening its integrity.</li>
+                    </ul>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">7</p>
+                    <h3>Support</h3>
+                    <ul>
+                        <li>Provide people, infrastructure, suitable work environments, knowledge, and communications.</li>
+                        <li>Ensure people are competent, aware of their role, and supported by effective communication.</li>
+                        <li>For monitoring and measurement, ensure resources are fit for purpose and traceable where needed.</li>
+                        <li>Create, approve, protect, control, retain, and dispose of documented information appropriately.</li>
+                    </ul>
+                </article>
+                <article class="iso-clause-card iso-clause-wide" data-iso-searchable>
+                    <p class="iso-clause-number">8</p>
+                    <h3>Operation</h3>
+                    <div class="iso-operation-grid">
+                        <div><strong>Plan and understand requirements</strong><span>Control operations, agree customer requirements, review commitments before acceptance, and manage changed requirements.</span></div>
+                        <div><strong>Design and development</strong><span>Plan stages, inputs, reviews, verification, validation, outputs, and changes where design applies.</span></div>
+                        <div><strong>External provision</strong><span>Evaluate, select, monitor, and control suppliers and outsourced processes. Communicate clear requirements.</span></div>
+                        <div><strong>Service provision</strong><span>Operate under controlled conditions with competent people, suitable resources, monitoring, traceability, preservation, and controlled changes.</span></div>
+                        <div><strong>Release and nonconformity</strong><span>Release only after acceptance conditions are met. Identify and control nonconforming outputs, correct them, and retain evidence.</span></div>
+                    </div>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">9</p>
+                    <h3>Performance evaluation</h3>
+                    <ul>
+                        <li>Decide what to monitor and measure, how, when, and how results will be evaluated.</li>
+                        <li>Monitor customer perceptions and analyse QMS performance, products and services, providers, risks, and improvement needs.</li>
+                        <li>Run impartial internal audits using a planned programme and address actions promptly.</li>
+                        <li>Hold management reviews and retain decisions on improvement, changes, and resources.</li>
+                    </ul>
+                </article>
+                <article class="iso-clause-card" data-iso-searchable>
+                    <p class="iso-clause-number">10</p>
+                    <h3>Improvement</h3>
+                    <ul>
+                        <li>Select and implement improvement opportunities that meet requirements and improve satisfaction.</li>
+                        <li>When a nonconformity occurs, control and correct it, address its consequences, find its cause, act against recurrence, and check effectiveness.</li>
+                        <li>Update risks, opportunities, or the QMS when needed and retain evidence.</li>
+                        <li>Continually improve suitability, adequacy, and effectiveness.</li>
+                    </ul>
+                </article>
+            </div>
+        </section>
+
+        <section id="amendment" class="iso-section" aria-labelledby="amendmentHeading">
+            <div class="iso-amendment-callout" data-iso-searchable>
+                <p class="eyebrow">ISO 9001:2015/Amd.1:2024</p>
+                <h2 id="amendmentHeading">Climate action changes</h2>
+                <p>The amendment included in the supplied RSB copy adds climate change to the context review: decide whether it is a relevant issue for the organization. It also highlights that relevant interested parties may have climate-related requirements.</p>
+                <p><strong>Practical evidence:</strong> record the decision, the information considered, relevant stakeholder expectations, related risks or opportunities, and any actions taken through the QMS.</p>
+            </div>
+        </section>
+
+        <section id="annexes" class="iso-section" aria-labelledby="annexesHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">Supporting guidance</p>
+                    <h2 id="annexesHeading">Annexes and related standards</h2>
+                </div>
+                <p>The annexes explain the 2015 structure and signpost helpful ISO guidance. They support understanding but do not add requirements.</p>
+            </div>
+            <div class="iso-annex-grid">
+                <article class="iso-annex-card" data-iso-searchable>
+                    <h3>Annex A - key clarifications</h3>
+                    <ul>
+                        <li>Organizations do not have to copy the ISO clause structure or terminology in their own documents.</li>
+                        <li>“Products and services” replaces the earlier product-only language.</li>
+                        <li>Relevant interested parties are determined by the organization within the QMS context.</li>
+                        <li>Risk-based thinking replaces a separate preventive-action clause.</li>
+                        <li>Applicability is considered through the QMS scope; a choice cannot undermine product or service conformity.</li>
+                        <li>“Documented information” covers information the organization maintains and evidence it retains.</li>
+                        <li>Organizational knowledge should be protected and developed; external provision should be controlled according to risk.</li>
+                    </ul>
+                </article>
+                <article class="iso-annex-card" data-iso-searchable>
+                    <h3>Annex B - useful references</h3>
+                    <ul>
+                        <li><strong>ISO 9000:</strong> fundamentals, principles, vocabulary.</li>
+                        <li><strong>ISO 9004:</strong> sustained organizational success and self-assessment.</li>
+                        <li><strong>ISO 10001 to ISO 10019:</strong> guidance on customer satisfaction, complaints, quality plans, projects, traceability, measurement, documentation, training, competence, and consultants.</li>
+                        <li><strong>ISO 19011:</strong> management-system audit guidance.</li>
+                        <li><strong>ISO 31000:</strong> risk-management guidance; it can support, but is not mandated by, ISO 9001.</li>
+                    </ul>
+                </article>
+            </div>
+        </section>
+
+        <section id="implementation" class="iso-section" aria-labelledby="implementationHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">Practical starting point</p>
+                    <h2 id="implementationHeading">Implementation checklist</h2>
+                </div>
+                <p>Use this as a starting checklist. An organization still needs to determine its own scope, evidence, controls, and legal obligations.</p>
+            </div>
+            <ol class="iso-checklist" data-iso-searchable>
+                <li><label><input type="checkbox" data-iso-readiness="context"><span>Define the organization’s purpose, context, services, interested parties, and QMS scope.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="processes"><span>Map the main processes and assign an owner, inputs, outputs, risks, controls, and measures to each one.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="policy-objectives"><span>Approve a quality policy and measurable objectives that support the strategy.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="support"><span>Assess competence, resources, measurement traceability, infrastructure, communication, and documented information.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="operation"><span>Control operational delivery, suppliers, changes, customer feedback, acceptance, and nonconforming outputs.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="evaluation"><span>Monitor results, conduct objective internal audits, and complete management reviews.</span></label></li>
+                <li><label><input type="checkbox" data-iso-readiness="improvement"><span>Record corrective actions, verify effectiveness, update risks and plans, and keep improving.</span></label></li>
+            </ol>
+            <p class="iso-copyright-note">Source reviewed: RS ISO 9001:2015 Quality management systems - Requirements, adopted by RSB, together with ISO 9001:2015/Amd.1:2024. Copyright remains with ISO/RSB; this application displays a summary only.</p>
+        </section>
+    </main>
+
+    <script src="js/config.js"></script>
+    <script src="js/api.js?v=20261130iso9001hub"></script>
+    <script src="js/iso-9001.js?v=20261130iso9001hub"></script>
+</body>
+</html>

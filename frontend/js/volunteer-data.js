@@ -101,10 +101,13 @@ document.addEventListener("DOMContentLoaded", async () => {
             const editReason = replacing ? await requestEditReason() : null;
             if (replacing && !editReason) { setMessage(uploadMessage, "Change cancelled."); return; }
             const uploaded = await Promise.all([
-            volunteerPermissions.upload_qc ? uploadFile(month, "monthly_qc", document.getElementById("monthlyQcFile"), editReason) : false,
-            volunteerPermissions.upload_filtered ? uploadFile(month, "filtered_data", document.getElementById("filteredDataFile"), editReason) : false,
-            volunteerPermissions.upload_filled ? uploadFile(month, "filled_data", document.getElementById("filledDataFile"), editReason) : false
-        ]); if (!uploaded.some(Boolean)) throw new Error("Select at least one file."); event.target.reset(); document.getElementById("reportMonth").value = month; setMessage(uploadMessage, "Monthly files saved.", "success"); await loadVolunteerData(); }
+                volunteerPermissions.upload_qc ? uploadFile(month, "monthly_qc", document.getElementById("monthlyQcFile"), editReason) : false,
+                volunteerPermissions.upload_filtered ? uploadFile(month, "filtered_data", document.getElementById("filteredDataFile"), editReason) : false,
+                volunteerPermissions.upload_filled ? uploadFile(month, "filled_data", document.getElementById("filledDataFile"), editReason) : false
+            ]);
+            if (!uploaded.some(Boolean)) throw new Error("Select at least one file.");
+            event.target.reset(); document.getElementById("reportMonth").value = month;
+            setMessage(uploadMessage, "Monthly files saved.", "success"); await loadVolunteerData(); }
         catch (error) { setMessage(uploadMessage, error.message, "error"); }
     });
     document.getElementById("commentForm").addEventListener("submit", async (event) => {

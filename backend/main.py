@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import sys
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Literal
 
 try:
     from .data_upload_engine import UPLOAD_SCHEMA, default_configuration, apply_observation_defaults
+    from .observation_analysis_store import open_index, index_source, stored_source, uploaded_reporting_stations
     from .performance import PERFORMANCE_SCHEMA, PERFORMANCE_REPORT_SCHEMA, PerformanceInput, PerformanceBatch, PerformanceBulkMonth, performance_summary
     from .workspace import (WORKSPACE_SCHEMA, AgendaItem, DocumentMetadata, DocumentCategoryInput, IdeaItem, agenda_timing,
                             document_file_details, read_document_upload, require_workspace_owner,
@@ -35,6 +37,7 @@ try:
     )
 except ImportError:
     from data_upload_engine import UPLOAD_SCHEMA, default_configuration, apply_observation_defaults
+    from observation_analysis_store import open_index, index_source, stored_source, uploaded_reporting_stations
     from performance import PERFORMANCE_SCHEMA, PERFORMANCE_REPORT_SCHEMA, PerformanceInput, PerformanceBatch, PerformanceBulkMonth, performance_summary
     from workspace import (WORKSPACE_SCHEMA, AgendaItem, DocumentMetadata, DocumentCategoryInput, IdeaItem, agenda_timing,
                            document_file_details, read_document_upload, require_workspace_owner,
@@ -50,7 +53,7 @@ except ImportError:
     )
 
 
-app = FastAPI(title="Station Operations", version="1.0.0")
+app = FastAPI(title="Weather Stations Management System", version="1.0.0")
 app.add_middleware(ActivityMiddleware)
 bearer_scheme = HTTPBearer(auto_error=False)
 cors_origins = [
@@ -88,6 +91,27 @@ DEFAULT_STATION_CATEGORIES = (
     "Upper Air Station",
     "Weather radar",
 )
+
+ARG_DOWNLOADED_DATA_EXTENSIONS = {".csv", ".dat", ".txt", ".xls", ".xlsx", ".xlsm"}
+ARG_DOWNLOADED_DATA_MAX_BYTES = 50 * 1024 * 1024
+
+MAINTENANCE_RECOMMENDATION_TYPES = (
+    "none", "calibration", "replacement", "repair", "unavailable", "inactive", "other",
+)
+MAINTENANCE_RECOMMENDATION_LABELS = {
+    "calibration": "Calibration required",
+    "replacement": "Replacement required",
+    "repair": "Repair or service required",
+    "unavailable": "Instrument unavailable",
+    "inactive": "Instrument inactive",
+}
+MAINTENANCE_RECOMMENDATION_STATUSES = {
+    "calibration": "Needs Calibration",
+    "replacement": "Needs Replacement",
+    "repair": "Under Maintenance",
+    "unavailable": "Unavailable",
+    "inactive": "Inactive",
+}
 
 LEGACY_STATION_CATEGORIES = {
     "Automatic Raingauge": "Automatic Rain Gauge",
@@ -268,6 +292,25 @@ REPORTING_VIEW_ROLES = {
 INSPECTION_HQ_ROLES = {"Observation Supervisor at HQ", "Admin"}
 INSPECTION_MANAGEMENT_ROLES = {*READ_ONLY_ALL_ROLES, "Admin"}
 INSPECTION_MAINTENANCE_ROLES = {MAINTENANCE_ROLE, "Admin"}
+AUDIT_REPORTER_ROLES = {
+    "Admin",
+    "Observation Supervisor at HQ",
+    "Data Quality Control Officer",
+    "Observation Processing Officer",
+    "Data Quality Control Specialist",
+    "Division Manager",
+}
+AUDITEE_TEAMS = (
+    "Observation Officer",
+    "Observation Supervisor",
+    "Observation Supervisor at HQ",
+    "Data Quality Control Officer",
+    "Observation Processing Officer",
+    "Big Data Specialist",
+    "Data Quality Control Specialist",
+    "Division Manager",
+    MAINTENANCE_ROLE,
+)
 
 
 class Station(BaseModel):
@@ -281,28 +324,91 @@ class Station(BaseModel):
     district: str = Field(min_length=1, max_length=100)
     sector: str = Field(min_length=1, max_length=100)
     station_category: str = Field(min_length=1, max_length=60)
+    modem_sim_number: str | None = Field(default=None, max_length=50)
     status: StationStatus
     comment: str | None = Field(default=None, max_length=2000)
     action: str | None = Field(default=None, max_length=2000)
+
+
+def station_modem_sim(station: Station):
+    number = (station.modem_sim_number or "").strip()
+    if number and station.station_category not in {"Automatic Weather station", "Automatic Rain Gauge"}:
+        raise HTTPException(status_code=422, detail="Modem SIM number is only for AWS and ARG stations")
+    return number or None
 
 
 class MaintenanceInstrumentDetail(BaseModel):
     instrument_id: int = Field(gt=0)
     issue: str = Field(min_length=1, max_length=2000)
     action_done: str = Field(min_length=1, max_length=2000)
+    recommendation_type: Literal[
+        "none", "calibration", "replacement", "repair", "unavailable", "inactive", "other"
+    ] = "none"
     recommendation: str | None = Field(default=None, max_length=2000)
+
+
+class MaintenanceChecklistDetail(BaseModel):
+    check_code: str = Field(pattern=r"^(station_environment|water_collector|other)$")
+    issue: str = Field(min_length=1, max_length=2000)
+    action_done: str = Field(min_length=1, max_length=2000)
+    recommendation: str | None = Field(default=None, max_length=2000)
+
+
+class MaintenanceQcResolutionLink(BaseModel):
+    suspected_data_id: int = Field(gt=0)
+    instrument_id: int = Field(gt=0)
+    maintenance_outcome: Literal[
+        "Under Maintenance",
+        "Maintenance Completed",
+        "Solved",
+        "Not Solved",
+        "Not Maintained",
+    ] = "Maintenance Completed"
+    maintenance_findings: str | None = Field(default=None, max_length=2000)
+    how_solved: str | None = Field(default=None, max_length=2000)
+    way_forward: str | None = Field(default=None, max_length=2000)
 
 
 class MaintenanceRecord(BaseModel):
 
     station_id: int = Field(gt=0)
     maintenance_date: date
+    maintenance_team_id: int | None = Field(default=None, gt=0)
     issue: str | None = Field(default=None, max_length=2000)
     activity_done: str | None = Field(default=None, max_length=2000)
     recommendations: str | None = Field(default=None, max_length=2000)
     technicians: str = Field(min_length=1, max_length=255)
     instrument_ids: list[int] = Field(default_factory=list)
     instrument_details: list[MaintenanceInstrumentDetail] = Field(default_factory=list)
+    checklist_details: list[MaintenanceChecklistDetail] = Field(default_factory=list)
+    qc_resolution_links: list[MaintenanceQcResolutionLink] = Field(default_factory=list, max_length=100)
+
+
+class MaintenanceTeam(BaseModel):
+
+    team_name: str = Field(min_length=1, max_length=150)
+    # ``district`` remains accepted for existing API clients. New clients send
+    # ``districts`` and can schedule one team across several districts.
+    district: str | None = Field(default=None, max_length=100)
+    districts: list[str] = Field(default_factory=list, max_length=50)
+    period_start: date
+    period_end: date
+    member_user_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+def maintenance_recommendation_values(item):
+    """Return the saved recommendation and the status action selected by a technician."""
+    recommendation_type = item.recommendation_type
+    recommendation = (item.recommendation or "").strip()
+    if recommendation_type == "other":
+        if not recommendation:
+            raise HTTPException(status_code=400, detail="Enter the other recommendation for this instrument")
+        return recommendation_type, recommendation
+    # Retain recommendation text sent by legacy clients that do not know the
+    # structured recommendation type yet.
+    if recommendation_type == "none" and recommendation:
+        return "other", recommendation
+    return recommendation_type, MAINTENANCE_RECOMMENDATION_LABELS.get(recommendation_type)
 
 
 def maintenance_instrument_payload(record):
@@ -315,25 +421,351 @@ def maintenance_instrument_payload(record):
         if selected_ids and set(selected_ids) != set(detail_ids):
             raise HTTPException(status_code=400, detail="Instrument details must match selected instruments")
         selected_ids = detail_ids
-    else:
+    elif selected_ids:
         if not record.issue or not record.issue.strip() or not record.activity_done or not record.activity_done.strip():
-            raise HTTPException(status_code=400, detail="Enter an issue and action for each selected instrument")
+            raise HTTPException(status_code=400, detail="Enter findings and performed activities for each installed instrument")
         details = [MaintenanceInstrumentDetail(
             instrument_id=instrument_id, issue=record.issue,
             action_done=record.activity_done, recommendation=record.recommendations)
             for instrument_id in selected_ids]
-    if not selected_ids:
-        raise HTTPException(status_code=400, detail="Select at least one instrument")
+    else:
+        details = []
     rows = []
     for item in details:
         issue, action = item.issue.strip(), item.action_done.strip()
         if not issue or not action:
-            raise HTTPException(status_code=400, detail="Each instrument needs an issue and action")
-        rows.append((item.instrument_id, issue, action,
-                     item.recommendation.strip() if item.recommendation else None))
+            raise HTTPException(status_code=400, detail="Each installed instrument needs findings and performed activities")
+        recommendation_type, recommendation = maintenance_recommendation_values(item)
+        rows.append((item.instrument_id, issue, action, recommendation, recommendation_type))
     def summary(index):
         return "; ".join(value[index] for value in rows if value[index])[:2000] or None
     return selected_ids, rows, summary(1), summary(2), summary(3)
+
+
+def update_maintenance_instrument_statuses(cursor, station_id, details, user):
+    """Apply a maintenance recommendation to the installed instrument status."""
+    requested_statuses = {
+        detail[0]: MAINTENANCE_RECOMMENDATION_STATUSES[detail[4]]
+        for detail in details if detail[4] in MAINTENANCE_RECOMMENDATION_STATUSES
+    }
+    if not requested_statuses:
+        return
+    placeholders = ", ".join(["%s"] * len(requested_statuses))
+    cursor.execute(
+        f"""SELECT station_instrument_id, instrument_id
+            FROM station_instruments
+            WHERE station_id = %s AND instrument_id IN ({placeholders})""",
+        (station_id, *requested_statuses),
+    )
+    for station_instrument_id, instrument_id in cursor.fetchall():
+        cursor.execute(
+            """UPDATE station_instruments
+                SET status = %s, updated_by_user_id = %s, updated_by_username = %s
+                WHERE station_instrument_id = %s""",
+            (requested_statuses[instrument_id], user["user_id"], user["username"],
+             station_instrument_id),
+        )
+
+
+def _maintenance_measurement_key(value):
+    return " ".join(str(value or "").casefold().split())
+
+
+def _maintenance_element_ids(value):
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if not value:
+        return []
+    try:
+        loaded = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return [str(item).strip() for item in loaded if str(item).strip()] if isinstance(loaded, list) else []
+
+
+def maintenance_instrument_measurements(instrument_id, parameters_taken, element_ids):
+    names = [value.strip() for value in str(parameters_taken or "").split("|")]
+    values = set()
+    for index, element_id in enumerate(_maintenance_element_ids(element_ids)):
+        name = names[index] if index < len(names) else ""
+        values.add(_maintenance_measurement_key(element_id))
+        if name:
+            values.add(_maintenance_measurement_key(name))
+            values.add(_maintenance_measurement_key(f"{element_id} - {name}"))
+    return instrument_id, values
+
+
+def maintenance_qc_matches(cursor, station_id, candidates):
+    """Return the installed instruments that can address each QC measurement."""
+    if not candidates:
+        return {}
+    cursor.execute("""SELECT instruments.instrument_id, instruments.parameters_taken,
+            instruments.element_ids
+        FROM station_instruments
+        INNER JOIN instruments ON instruments.instrument_id = station_instruments.instrument_id
+        WHERE station_instruments.station_id = %s""", (station_id,))
+    instrument_measurements = [maintenance_instrument_measurements(*row) for row in cursor.fetchall()]
+    matches = {}
+    for candidate in candidates:
+        issue_key = _maintenance_measurement_key(candidate[1])
+        matches[candidate[0]] = [instrument_id for instrument_id, measurements
+                                 in instrument_measurements if issue_key in measurements]
+    return matches
+
+
+def maintenance_qc_link_payload(cursor, station_id, instrument_ids, links):
+    unique_links, unique_models, seen = [], [], set()
+    for link in links:
+        key = (link.suspected_data_id, link.instrument_id)
+        if key not in seen:
+            seen.add(key)
+            unique_links.append(key)
+            unique_models.append(link)
+    if not unique_links:
+        return []
+    qc_ids = [suspected_data_id for suspected_data_id, _ in unique_links]
+    if len(set(qc_ids)) != len(qc_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="Link each QC issue to only one instrument for this maintenance visit",
+        )
+    selected_instruments = set(instrument_ids)
+    if any(instrument_id not in selected_instruments for _, instrument_id in unique_links):
+        raise HTTPException(status_code=400, detail="A linked QC issue must belong to an instrument in this maintenance record")
+    placeholders = ", ".join(["%s"] * len(qc_ids))
+    cursor.execute(
+        f"""SELECT suspected_data_id, issue, status FROM suspected_data_records
+            WHERE station_id = %s AND suspected_data_id IN ({placeholders})""",
+        (station_id, *qc_ids),
+    )
+    candidates = cursor.fetchall()
+    candidates_by_id = {candidate[0]: candidate for candidate in candidates}
+    if len(candidates_by_id) != len(qc_ids):
+        raise HTTPException(status_code=400, detail="One or more linked QC issues do not belong to this station")
+    if any(candidate[2] == "Resolved" for candidate in candidates):
+        raise HTTPException(status_code=409, detail="Resolved QC issues cannot be linked to a new maintenance visit")
+    matches = maintenance_qc_matches(cursor, station_id, candidates)
+    if any(instrument_id not in matches[suspected_data_id]
+           for suspected_data_id, instrument_id in unique_links):
+        raise HTTPException(status_code=400, detail="A linked QC issue does not match its selected instrument measurement")
+    return unique_models
+
+
+def transfer_maintenance_qc_resolutions(connection, cursor, maintenance_id, station_id,
+                                         maintenance_date, details, qc_links, user):
+    """Transfer maintenance details to matching QC records for independent review."""
+    detail_by_instrument = {detail[0]: detail for detail in details}
+    for link in qc_links:
+        suspected_data_id, instrument_id = link.suspected_data_id, link.instrument_id
+        detail = detail_by_instrument[instrument_id]
+        findings = (link.maintenance_findings or detail[1]).strip()
+        solution = (link.how_solved or detail[2]).strip()
+        way_forward = (link.way_forward or detail[3]
+                       or "Review new observations to confirm the correction.").strip()
+        cursor.execute("""INSERT INTO maintenance_qc_resolutions
+                (maintenance_id, suspected_data_id, instrument_id, linked_by_user_id,
+                 linked_by_username)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE instrument_id = VALUES(instrument_id),
+                linked_by_user_id = VALUES(linked_by_user_id),
+                linked_by_username = VALUES(linked_by_username), linked_at = CURRENT_TIMESTAMP""",
+            (maintenance_id, suspected_data_id, instrument_id, user["user_id"], user["username"]),
+        )
+        cursor.execute("""UPDATE suspected_data_records
+            SET maintenance_date = %s, maintenance_issue = %s, how_solved = %s,
+                maintenance_outcome = %s, maintenance_recommendation = %s,
+                way_forward = %s, resolved_by_user_id = %s,
+                resolved_by_username = %s, resolved_at = NOW(), status = 'Under Review',
+                final_is_solved = NULL, final_comment = NULL,
+                final_reviewed_by_user_id = NULL, final_reviewed_by_username = NULL,
+                final_reviewed_at = NULL
+            WHERE suspected_data_id = %s""",
+            (maintenance_date, findings, solution, link.maintenance_outcome, detail[3], way_forward,
+             user["user_id"], user["username"], suspected_data_id),
+        )
+        create_role_notifications(
+            cursor,
+            ["Data Quality Control Officer", "Observation Processing Officer",
+             "Observation Supervisor at HQ", "Observation Officer", "Observation Supervisor"],
+            "qc_maintenance_transferred", "QC review required after maintenance",
+            "Maintenance work was recorded for this QC issue. Review new observations before closing it.",
+            "suspected_data", suspected_data_id, station_id=station_id,
+        )
+
+
+def ensure_maintenance_instruments_installed(cursor, station_id, instrument_ids):
+    """Confirm maintenance can only be recorded against equipment at that station."""
+    if not instrument_ids:
+        return
+    placeholders = ", ".join(["%s"] * len(instrument_ids))
+    cursor.execute(
+        f"""
+        SELECT DISTINCT station_instruments.instrument_id
+        FROM station_instruments
+        WHERE station_instruments.station_id = %s
+          AND station_instruments.instrument_id IN ({placeholders})
+        """,
+        (station_id, *instrument_ids),
+    )
+    installed_ids = {row[0] for row in cursor.fetchall()}
+    if installed_ids != set(instrument_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="One or more selected instruments are not installed at this station",
+        )
+
+
+def station_maintenance_checks(station_category):
+    checks = [("station_environment", "Station environment")]
+    if station_category == "Automatic Weather station":
+        checks.append(("water_collector", "Water collector"))
+    checks.append(("other", "Other"))
+    return checks
+
+
+def maintenance_checklist_payload(record, station_category):
+    allowed = dict(station_maintenance_checks(station_category))
+    rows = []
+    seen = set()
+    for item in record.checklist_details:
+        if item.check_code in seen:
+            raise HTTPException(status_code=400, detail="Each maintenance checklist item can appear only once")
+        seen.add(item.check_code)
+        if item.check_code not in allowed:
+            raise HTTPException(status_code=400, detail="This maintenance checklist item is not available for the selected station")
+        finding, activity = item.issue.strip(), item.action_done.strip()
+        if not finding or not activity:
+            raise HTTPException(status_code=400, detail="Each completed checklist item needs findings and performed activities")
+        rows.append((item.check_code, allowed[item.check_code], finding, activity,
+                     item.recommendation.strip() if item.recommendation else None))
+
+    def summary(index):
+        return "; ".join(f"{row[1]}: {row[index]}" for row in rows if row[index])[:2000] or None
+    return rows, summary(2), summary(3), summary(4)
+
+
+def merge_maintenance_summaries(*values):
+    return "; ".join(value for value in values if value)[:2000] or None
+
+
+def arg_download_file_details(filename, content):
+    """Validate raw data downloaded during an Automatic Rain Gauge visit."""
+    clean_filename = Path(filename).name.strip()
+    if not clean_filename:
+        raise HTTPException(status_code=400, detail="Give the downloaded data file a name")
+    if Path(clean_filename).suffix.lower() not in ARG_DOWNLOADED_DATA_EXTENSIONS:
+        raise HTTPException(
+            status_code=415,
+            detail="Upload downloaded ARG data as CSV, DAT, TXT, XLS, XLSX, or XLSM",
+        )
+    if not content:
+        raise HTTPException(status_code=400, detail="The downloaded ARG data file is empty")
+    if len(content) > ARG_DOWNLOADED_DATA_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Downloaded ARG data must be 50 MB or smaller")
+    return clean_filename
+
+
+def maintenance_team_member_rows(cursor, team_ids):
+    """Return active schedule members, grouped by maintenance team."""
+    members = {team_id: [] for team_id in team_ids}
+    if not team_ids:
+        return members
+    placeholders = ", ".join(["%s"] * len(team_ids))
+    cursor.execute(
+        f"""SELECT maintenance_team_members.maintenance_team_id, users.user_id,
+                users.full_name, users.username
+            FROM maintenance_team_members
+            INNER JOIN users ON users.user_id = maintenance_team_members.user_id
+            WHERE maintenance_team_members.maintenance_team_id IN ({placeholders})
+              AND users.is_active = TRUE
+            ORDER BY users.full_name, users.username""",
+        tuple(team_ids),
+    )
+    for team_id, user_id, full_name, username in cursor.fetchall():
+        members[team_id].append({
+            "user_id": user_id,
+            "full_name": full_name,
+            "username": username,
+        })
+    return members
+
+
+def maintenance_team_district_values(team):
+    districts = []
+    for district in [*team.districts, team.district]:
+        clean = (district or "").strip()
+        if clean and clean not in districts:
+            districts.append(clean)
+    if not districts:
+        raise HTTPException(status_code=400, detail="Select at least one district for the maintenance team")
+    return districts
+
+
+def maintenance_team_district_rows(cursor, team_ids):
+    districts = {team_id: [] for team_id in team_ids}
+    if not team_ids:
+        return districts
+    placeholders = ", ".join(["%s"] * len(team_ids))
+    cursor.execute(
+        f"""SELECT maintenance_team_id, district
+            FROM maintenance_team_districts
+            WHERE maintenance_team_id IN ({placeholders})
+            ORDER BY district""",
+        tuple(team_ids),
+    )
+    for team_id, district in cursor.fetchall():
+        districts[team_id].append(district)
+    return districts
+
+
+def maintenance_team_payload(cursor, team):
+    if team.period_end < team.period_start:
+        raise HTTPException(status_code=400, detail="The maintenance period end cannot be before its start")
+    if not team.team_name.strip():
+        raise HTTPException(status_code=400, detail="Enter the maintenance team name")
+    districts = maintenance_team_district_values(team)
+    member_ids = list(dict.fromkeys(team.member_user_ids))
+    placeholders = ", ".join(["%s"] * len(member_ids))
+    cursor.execute(
+        f"""SELECT user_id, full_name, username
+            FROM users WHERE is_active = TRUE AND user_id IN ({placeholders})
+            ORDER BY full_name, username""",
+        tuple(member_ids),
+    )
+    members = cursor.fetchall()
+    if {member[0] for member in members} != set(member_ids):
+        raise HTTPException(status_code=400, detail="Select only active platform users as maintenance team members")
+    return districts, member_ids, members
+
+
+def maintenance_team_for_record(cursor, maintenance_team_id, station_district, maintenance_date):
+    if maintenance_team_id is None:
+        return None
+    cursor.execute(
+        """SELECT maintenance_teams.maintenance_team_id, maintenance_teams.team_name
+            FROM maintenance_teams
+            INNER JOIN maintenance_team_districts
+                ON maintenance_team_districts.maintenance_team_id = maintenance_teams.maintenance_team_id
+            WHERE maintenance_teams.maintenance_team_id = %s
+                AND maintenance_team_districts.district = %s
+                AND maintenance_teams.period_start <= %s
+                AND maintenance_teams.period_end >= %s""",
+        (maintenance_team_id, station_district, maintenance_date, maintenance_date),
+    )
+    team = cursor.fetchone()
+    if team is None:
+        raise HTTPException(
+            status_code=400,
+            detail="The selected maintenance team is not scheduled for this station district and date",
+        )
+    members = maintenance_team_member_rows(cursor, [maintenance_team_id])[maintenance_team_id]
+    if not members:
+        raise HTTPException(status_code=400, detail="The selected maintenance team has no active members")
+    return {
+        "maintenance_team_id": team[0],
+        "team_name": team[1],
+        "technicians": ", ".join(member["full_name"] or member["username"] for member in members),
+    }
 
 
 class Instrument(BaseModel):
@@ -363,6 +795,36 @@ class SuspectedDataCreate(BaseModel):
     description: str = Field(min_length=1, max_length=2000)
 
 
+class AuditFindingCreate(BaseModel):
+
+    audit_type: Literal["Internal", "External"]
+    station_id: int = Field(gt=0)
+    identified_issue: str = Field(min_length=1, max_length=5000)
+    non_conformity: Literal["Low", "Middle", "High"]
+    is_first_occurrence: bool
+    auditee_team: str = Field(min_length=1, max_length=100)
+
+    @field_validator("auditee_team")
+    @classmethod
+    def validate_auditee_team(cls, value):
+        team = value.strip()
+        if team not in AUDITEE_TEAMS:
+            raise ValueError("Select a valid auditee team")
+        return team
+
+
+class AuditFindingResolution(BaseModel):
+
+    resolution_taken: str = Field(min_length=1, max_length=5000)
+    status: Literal["Under Resolution", "Resolved"]
+
+
+class AuditFindingReview(BaseModel):
+
+    issue_solved: bool
+    comment: str = Field(min_length=1, max_length=5000)
+
+
 class SuspectedDataUpdate(BaseModel):
 
     station_id: int = Field(gt=0)
@@ -373,6 +835,7 @@ class SuspectedDataUpdate(BaseModel):
     how_solved: str | None = Field(default=None, max_length=2000)
     maintenance_outcome: Literal[
         "Under Maintenance",
+        "Maintenance Completed",
         "Solved",
         "Not Solved",
         "Not Maintained",
@@ -396,7 +859,9 @@ class VolunteerReportComment(BaseModel):
 class MonthlyReportingStatus(BaseModel):
 
     report_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    reported_stations: int = Field(ge=0)
+    # Kept for backwards-compatible clients. The server recalculates this from
+    # uploaded observations and does not trust a client-provided total.
+    reported_stations: int = Field(default=0, ge=0)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -1362,6 +1827,7 @@ def ensure_application_tables(connection):
                 district VARCHAR(100) NOT NULL,
                 sector VARCHAR(100) NOT NULL,
                 station_category VARCHAR(60) NOT NULL,
+                modem_sim_number VARCHAR(50) NULL,
                 status ENUM('Operational', 'Under maintenance', 'Suspended', 'Closed') NOT NULL,
                 comment TEXT,
                 action TEXT,
@@ -1377,10 +1843,112 @@ def ensure_application_tables(connection):
         )
         cursor.execute(
             """
+            CREATE TABLE IF NOT EXISTS station_profile_photos (
+                station_id INT NOT NULL,
+                photo_view VARCHAR(10) NOT NULL,
+                original_filename VARCHAR(255) NOT NULL,
+                content_type VARCHAR(100) NOT NULL,
+                file_size INT NOT NULL,
+                file_data LONGBLOB NOT NULL,
+                uploaded_by_user_id INT,
+                uploaded_by_username VARCHAR(50),
+                uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (station_id, photo_view),
+                CONSTRAINT fk_profile_photo_station FOREIGN KEY (station_id)
+                    REFERENCES stations(station_id) ON DELETE CASCADE,
+                CONSTRAINT fk_profile_photo_user FOREIGN KEY (uploaded_by_user_id)
+                    REFERENCES users(user_id) ON DELETE SET NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS station_site_contacts (
+                contact_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                latitude DECIMAL(9,6) NOT NULL,
+                longitude DECIMAL(9,6) NOT NULL,
+                altitude DECIMAL(10,2) NOT NULL,
+                contact_function VARCHAR(100) NOT NULL,
+                contact_name VARCHAR(100) NOT NULL,
+                contact_number VARCHAR(50) NOT NULL,
+                created_by_username VARCHAR(50),
+                updated_by_username VARCHAR(50),
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_site_contact_location (latitude, longitude, altitude)
+            )
+            """
+        )
+        cursor.execute("SHOW COLUMNS FROM station_site_contacts LIKE 'contact_id'")
+        if cursor.fetchone() is None:
+            cursor.execute("""ALTER TABLE station_site_contacts DROP PRIMARY KEY,
+                ADD COLUMN contact_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST""")
+        ensure_column(cursor, "station_site_contacts", "created_by_username", "VARCHAR(50) NULL")
+        cursor.execute("SHOW INDEX FROM station_site_contacts WHERE Key_name = 'idx_site_contact_location'")
+        if not cursor.fetchall():
+            cursor.execute("""CREATE INDEX idx_site_contact_location ON station_site_contacts
+                (latitude, longitude, altitude)""")
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_teams (
+                maintenance_team_id INT AUTO_INCREMENT PRIMARY KEY,
+                team_name VARCHAR(150) NOT NULL,
+                district VARCHAR(100) NOT NULL,
+                period_start DATE NOT NULL,
+                period_end DATE NOT NULL,
+                created_by_user_id INT NULL,
+                created_by_username VARCHAR(50) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT fk_maintenance_team_creator
+                    FOREIGN KEY (created_by_user_id)
+                    REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                INDEX idx_maintenance_team_availability (district, period_start, period_end)
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_team_members (
+                maintenance_team_id INT NOT NULL,
+                user_id INT NOT NULL,
+                PRIMARY KEY (maintenance_team_id, user_id),
+                CONSTRAINT fk_maintenance_team_member_team
+                    FOREIGN KEY (maintenance_team_id)
+                    REFERENCES maintenance_teams(maintenance_team_id)
+                    ON DELETE CASCADE,
+                CONSTRAINT fk_maintenance_team_member_user
+                    FOREIGN KEY (user_id)
+                    REFERENCES users(user_id)
+                    ON DELETE RESTRICT
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_team_districts (
+                maintenance_team_id INT NOT NULL,
+                district VARCHAR(100) NOT NULL,
+                PRIMARY KEY (maintenance_team_id, district),
+                CONSTRAINT fk_maintenance_team_district_team
+                    FOREIGN KEY (maintenance_team_id)
+                    REFERENCES maintenance_teams(maintenance_team_id)
+                    ON DELETE CASCADE,
+                INDEX idx_maintenance_team_district (district, maintenance_team_id)
+            )
+            """
+        )
+        # Migrate schedules created before teams supported multiple districts.
+        cursor.execute("""INSERT IGNORE INTO maintenance_team_districts (maintenance_team_id, district)
+            SELECT maintenance_team_id, district FROM maintenance_teams
+            WHERE district IS NOT NULL AND TRIM(district) <> ''""")
+        cursor.execute(
+            """
             CREATE TABLE IF NOT EXISTS maintenance_records (
                 maintenance_id INT AUTO_INCREMENT PRIMARY KEY,
                 station_id INT NOT NULL,
                 maintenance_date DATE NOT NULL,
+                maintenance_team_id INT NULL,
                 issue TEXT NOT NULL,
                 activity_done TEXT NOT NULL,
                 recommendations TEXT,
@@ -1396,6 +1964,10 @@ def ensure_application_tables(connection):
                 CONSTRAINT fk_maintenance_creator
                     FOREIGN KEY (created_by_user_id)
                     REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                CONSTRAINT fk_maintenance_team
+                    FOREIGN KEY (maintenance_team_id)
+                    REFERENCES maintenance_teams(maintenance_team_id)
                     ON DELETE SET NULL
             )
             """
@@ -1415,6 +1987,29 @@ def ensure_application_tables(connection):
                 uploaded_by_username VARCHAR(50),
                 uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT fk_maintenance_report_user
+                    FOREIGN KEY (uploaded_by_user_id)
+                    REFERENCES users(user_id)
+                    ON DELETE SET NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_arg_downloads (
+                maintenance_id INT NOT NULL PRIMARY KEY,
+                original_filename VARCHAR(255) NOT NULL,
+                content_type VARCHAR(100) NOT NULL,
+                file_size INT NOT NULL,
+                file_data LONGBLOB NOT NULL,
+                uploaded_by_user_id INT,
+                uploaded_by_username VARCHAR(50),
+                uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT fk_maintenance_arg_download_record
+                    FOREIGN KEY (maintenance_id)
+                    REFERENCES maintenance_records(maintenance_id)
+                    ON DELETE CASCADE,
+                CONSTRAINT fk_maintenance_arg_download_user
                     FOREIGN KEY (uploaded_by_user_id)
                     REFERENCES users(user_id)
                     ON DELETE SET NULL
@@ -1858,6 +2453,7 @@ def ensure_application_tables(connection):
                 issue TEXT,
                 action_done TEXT,
                 recommendation TEXT,
+                recommendation_type VARCHAR(20) NOT NULL DEFAULT 'none',
                 PRIMARY KEY (maintenance_id, instrument_id),
                 CONSTRAINT fk_record_instrument_maintenance
                     FOREIGN KEY (maintenance_id)
@@ -1874,12 +2470,38 @@ def ensure_application_tables(connection):
         )
         for field in ("issue", "action_done", "recommendation"):
             ensure_column(cursor, "maintenance_record_instruments", field, "TEXT NULL")
+        ensure_column(cursor, "maintenance_record_instruments", "recommendation_type",
+                      "VARCHAR(20) NOT NULL DEFAULT 'none'")
         cursor.execute("""UPDATE maintenance_record_instruments AS link
             JOIN maintenance_records AS record ON record.maintenance_id = link.maintenance_id
             SET link.issue = COALESCE(link.issue, record.issue),
                 link.action_done = COALESCE(link.action_done, record.activity_done),
                 link.recommendation = COALESCE(link.recommendation, record.recommendations)
             WHERE link.issue IS NULL OR link.action_done IS NULL""")
+        cursor.execute("""UPDATE maintenance_record_instruments
+            SET recommendation_type = CASE
+                WHEN recommendation IS NULL OR TRIM(recommendation) = '' THEN 'none'
+                ELSE 'other'
+            END
+            WHERE recommendation_type IS NULL OR recommendation_type = 'none'""")
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_record_checklist_items (
+                maintenance_id INT NOT NULL,
+                check_code VARCHAR(40) NOT NULL,
+                check_label VARCHAR(100) NOT NULL,
+                issue TEXT NOT NULL,
+                action_done TEXT NOT NULL,
+                recommendation TEXT,
+                PRIMARY KEY (maintenance_id, check_code),
+                CONSTRAINT fk_maintenance_checklist_record
+                    FOREIGN KEY (maintenance_id)
+                    REFERENCES maintenance_records(maintenance_id)
+                    ON UPDATE CASCADE
+                    ON DELETE CASCADE
+            )
+            """
+        )
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS suspected_data_records (
@@ -1893,6 +2515,7 @@ def ensure_application_tables(connection):
                 maintenance_issue TEXT,
                 how_solved TEXT,
                 maintenance_outcome VARCHAR(30),
+                maintenance_recommendation TEXT,
                 way_forward TEXT,
                 resolved_by_user_id INT,
                 resolved_by_username VARCHAR(50),
@@ -1922,6 +2545,95 @@ def ensure_application_tables(connection):
                     FOREIGN KEY (final_reviewed_by_user_id)
                     REFERENCES users(user_id)
                     ON DELETE SET NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_findings (
+                audit_finding_id INT AUTO_INCREMENT PRIMARY KEY,
+                audit_type VARCHAR(20) NOT NULL,
+                station_id INT NOT NULL,
+                identified_issue TEXT NOT NULL,
+                non_conformity VARCHAR(20) NOT NULL,
+                is_first_occurrence BOOLEAN NOT NULL,
+                auditee_team VARCHAR(100) NOT NULL,
+                reported_by_user_id INT NULL,
+                reported_by_username VARCHAR(50) NULL,
+                resolution_taken TEXT NULL,
+                resolution_status VARCHAR(30) NOT NULL DEFAULT 'Open',
+                resolved_by_user_id INT NULL,
+                resolved_by_username VARCHAR(50) NULL,
+                resolved_at DATETIME NULL,
+                auditor_review_status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+                auditor_review_comment TEXT NULL,
+                reviewed_by_user_id INT NULL,
+                reviewed_by_username VARCHAR(50) NULL,
+                reviewed_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT fk_audit_finding_station
+                    FOREIGN KEY (station_id) REFERENCES stations(station_id)
+                    ON UPDATE CASCADE ON DELETE RESTRICT,
+                CONSTRAINT fk_audit_finding_reporter
+                    FOREIGN KEY (reported_by_user_id) REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                CONSTRAINT fk_audit_finding_resolver
+                    FOREIGN KEY (resolved_by_user_id) REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                CONSTRAINT fk_audit_finding_reviewer
+                    FOREIGN KEY (reviewed_by_user_id) REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                INDEX idx_audit_finding_type_status (audit_type, resolution_status),
+                INDEX idx_audit_finding_station (station_id, created_at)
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS maintenance_qc_resolutions (
+                maintenance_id INT NOT NULL,
+                suspected_data_id INT NOT NULL,
+                instrument_id INT NOT NULL,
+                linked_by_user_id INT NULL,
+                linked_by_username VARCHAR(50) NULL,
+                linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (maintenance_id, suspected_data_id),
+                CONSTRAINT fk_maintenance_qc_resolution_maintenance
+                    FOREIGN KEY (maintenance_id) REFERENCES maintenance_records(maintenance_id)
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_maintenance_qc_resolution_qc
+                    FOREIGN KEY (suspected_data_id) REFERENCES suspected_data_records(suspected_data_id)
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_maintenance_qc_resolution_instrument
+                    FOREIGN KEY (instrument_id) REFERENCES instruments(instrument_id)
+                    ON UPDATE CASCADE ON DELETE RESTRICT,
+                CONSTRAINT fk_maintenance_qc_resolution_user
+                    FOREIGN KEY (linked_by_user_id) REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                INDEX idx_maintenance_qc_resolution_qc (suspected_data_id),
+                INDEX idx_maintenance_qc_resolution_instrument (instrument_id)
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_finding_updates (
+                audit_update_id INT AUTO_INCREMENT PRIMARY KEY,
+                audit_finding_id INT NOT NULL,
+                action_type VARCHAR(30) NOT NULL,
+                note TEXT NOT NULL,
+                status_after VARCHAR(30) NOT NULL,
+                recorded_by_user_id INT NULL,
+                recorded_by_username VARCHAR(50) NULL,
+                recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT fk_audit_update_finding
+                    FOREIGN KEY (audit_finding_id) REFERENCES audit_findings(audit_finding_id)
+                    ON DELETE CASCADE,
+                CONSTRAINT fk_audit_update_user
+                    FOREIGN KEY (recorded_by_user_id) REFERENCES users(user_id)
+                    ON DELETE SET NULL,
+                INDEX idx_audit_update_finding (audit_finding_id, audit_update_id)
             )
             """
         )
@@ -1996,6 +2708,8 @@ def ensure_application_tables(connection):
         ensure_column(cursor, "stations", "district", "VARCHAR(100) NULL")
         ensure_column(cursor, "stations", "sector", "VARCHAR(100) NULL")
         ensure_column(cursor, "stations", "station_category", "VARCHAR(60) NULL")
+        ensure_column(cursor, "stations", "modem_sim_number", "VARCHAR(50) NULL")
+        ensure_column(cursor, "maintenance_records", "maintenance_team_id", "INT NULL")
         cursor.execute(
             "UPDATE stations SET status = 'Under maintenance' WHERE status = 'Maintenance'"
         )
@@ -2054,6 +2768,7 @@ def ensure_application_tables(connection):
         )
         ensure_column(cursor, "suspected_data_records", "resolved_at", "DATETIME NULL")
         ensure_column(cursor, "suspected_data_records", "maintenance_outcome", "VARCHAR(30) NULL")
+        ensure_column(cursor, "suspected_data_records", "maintenance_recommendation", "TEXT NULL")
         ensure_column(cursor, "suspected_data_records", "way_forward", "TEXT NULL")
         ensure_column(cursor, "suspected_data_records", "final_is_solved", "BOOLEAN NULL")
         ensure_column(cursor, "suspected_data_records", "final_comment", "TEXT NULL")
@@ -2123,6 +2838,11 @@ def ensure_application_tables(connection):
             "ON DELETE SET NULL",
         )
         migrate_station_categories(cursor)
+        cursor.execute("SELECT 1 FROM app_migration_markers WHERE migration_key = 'aws_thermohygrography_defaults_v1'")
+        if not cursor.fetchone():
+            from .instrument_availability import remove_incorrect_aws_thermohygrography_defaults
+            remove_incorrect_aws_thermohygrography_defaults(cursor)
+            cursor.execute("INSERT INTO app_migration_markers (migration_key) VALUES ('aws_thermohygrography_defaults_v1')")
         cursor.execute("SELECT 1 FROM app_migration_markers WHERE migration_key = 'station_category_catalog_v1'")
         if not cursor.fetchone():
             cursor.executemany(
@@ -2346,7 +3066,29 @@ def require_maintenance_or_it(user=Depends(require_password_change_complete)):
     return user
 
 
+def require_qc_or_maintenance_or_it(user=Depends(require_password_change_complete)):
+    """Allow the maintenance hand-off to be independently reviewed by QC staff."""
+    if (user["department"] != "Admin" and user["department"] != MAINTENANCE_ROLE
+            and user["department"] not in DATA_QUALITY_ACTION_ROLES):
+        raise HTTPException(status_code=403, detail="Maintenance or data quality access required")
+    return user
+
+
 def require_suspected_data_access(user=Depends(require_password_change_complete)):
+    return user
+
+
+def require_audit_access(user=Depends(require_password_change_complete)):
+    """Every signed-in user can read audit findings and their notifications."""
+    return user
+
+
+def require_audit_reporter(user=Depends(require_password_change_complete)):
+    if user["department"] not in AUDIT_REPORTER_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Audit finding entry is limited to authorised auditors",
+        )
     return user
 
 
@@ -2396,6 +3138,7 @@ AUDITED_RECORDS = {
     "maintenance": ("maintenance_records", "maintenance_id"),
     "station_instruments": ("station_instruments", "station_instrument_id"),
     "suspected_data": ("suspected_data_records", "suspected_data_id"),
+    "audit_findings": ("audit_findings", "audit_finding_id"),
     "station_inspections": ("station_inspections", "inspection_id"),
     "data_requests": ("monthly_data_requests", "data_request_id"),
     "category_data_counts": ("monthly_category_data_counts", "data_count_id"),
@@ -2735,16 +3478,40 @@ def audit_snapshot(connection, entity_type, entity_id):
             snapshot["status_effective_date"] = (snapshot["availability_periods"][-1]["effective_date"]
                                                  if snapshot["availability_periods"] else None)
         elif entity_type == "maintenance":
-            cursor.execute("""SELECT instrument_id, issue, action_done, recommendation
+            cursor.execute("""SELECT instrument_id, issue, action_done, recommendation,
+                    recommendation_type
                 FROM maintenance_record_instruments WHERE maintenance_id = %s ORDER BY instrument_id""",
                 (entity_id,))
             snapshot["instrument_details"] = cursor.fetchall()
+            cursor.execute("""SELECT suspected_data_id, instrument_id, linked_by_username, linked_at
+                FROM maintenance_qc_resolutions WHERE maintenance_id = %s
+                ORDER BY suspected_data_id""", (entity_id,))
+            snapshot["qc_resolution_links"] = cursor.fetchall()
+            cursor.execute("""SELECT check_code, check_label, issue, action_done, recommendation
+                FROM maintenance_record_checklist_items WHERE maintenance_id = %s ORDER BY check_code""",
+                (entity_id,))
+            snapshot["checklist_details"] = cursor.fetchall()
+            cursor.execute("""SELECT original_filename, content_type, file_size,
+                    uploaded_by_username, uploaded_at
+                FROM maintenance_arg_downloads WHERE maintenance_id = %s""", (entity_id,))
+            snapshot["arg_download"] = cursor.fetchone()
+        elif entity_type == "suspected_data":
+            cursor.execute("""SELECT maintenance_id, instrument_id, linked_by_username, linked_at
+                FROM maintenance_qc_resolutions WHERE suspected_data_id = %s
+                ORDER BY maintenance_id""", (entity_id,))
+            snapshot["maintenance_links"] = cursor.fetchall()
         elif entity_type == "station_inspections":
             cursor.execute("""SELECT comment_id, action_type, comment, status_after,
                 reason, commented_by_username, commented_at
                 FROM station_inspection_comments WHERE inspection_id = %s
                 ORDER BY comment_id""", (entity_id,))
             snapshot["actions"] = cursor.fetchall()
+        elif entity_type == "audit_findings":
+            cursor.execute("""SELECT audit_update_id, action_type, note, status_after,
+                recorded_by_username, recorded_at
+                FROM audit_finding_updates WHERE audit_finding_id = %s
+                ORDER BY audit_update_id""", (entity_id,))
+            snapshot["updates"] = cursor.fetchall()
         return json.loads(json.dumps(snapshot, default=str))
     finally:
         cursor.close()
@@ -2763,7 +3530,30 @@ def edit_reason_required(entity_type, before, after):
 def record_entity_edit(connection, entity_type, entity_id, before, after, user):
     reason = user.get("edit_reason", "").strip()
     if edit_reason_required(entity_type, before, after) and not reason:
-        raise HTTPException(status_code=422, detail="Explain the reason for this edit")
+        creator_id = next((before.get(key) for key in
+                           ("created_by_user_id", "recorded_by_user_id", "uploaded_by_user_id",
+                            "reported_by_user_id")
+                           if before.get(key) is not None), None)
+        creator_name = next((before.get(key) for key in
+                             ("created_by_username", "recorded_by_username", "uploaded_by_username",
+                              "reported_by_username")
+                             if before.get(key)), None)
+        if entity_type == "volunteer_data" and not creator_name:
+            creator_name = next((item.get("uploaded_by_username") for item in before.get("files", [])
+                                 if item.get("uploaded_by_username")), None)
+        is_creator = (creator_id == user.get("user_id") if creator_id is not None
+                      else creator_name == user.get("username") if creator_name else True)
+        if is_creator:
+            raise HTTPException(status_code=422, detail="Explain the reason for this edit")
+        cursor = connection.cursor()
+        try:
+            cursor.execute("""SELECT 1 FROM record_edit_history
+                WHERE entity_type = %s AND entity_id = %s AND changed_by_username = %s LIMIT 1""",
+                (entity_type, str(entity_id), user["username"]))
+            if cursor.fetchone() is not None:
+                raise HTTPException(status_code=422, detail="Explain the reason for this edit")
+        finally:
+            cursor.close()
     if len(reason) > 500:
         raise HTTPException(status_code=422, detail="Edit reason must be at most 500 characters")
     cursor = connection.cursor()
@@ -2940,6 +3730,53 @@ def create_role_notifications(
         )
 
 
+@app.get("/maintenance/qc-candidates")
+def get_maintenance_qc_candidates(
+    station_id: int = Query(gt=0),
+    user=Depends(require_maintenance_or_it),
+):
+    """List open QC issues that exactly match an installed station instrument."""
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor()
+        cursor.execute("SELECT station_id FROM stations WHERE station_id = %s", (station_id,))
+        if cursor.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Station not found")
+        ensure_user_can_access_station(cursor, user, station_id)
+        cursor.execute("""SELECT suspected_data_records.suspected_data_id,
+                suspected_data_records.issue, suspected_data_records.description,
+                suspected_data_records.status, suspected_data_records.created_at,
+                COALESCE(suspected_data_records.reported_by_username, reporter.username)
+                    AS reported_by
+            FROM suspected_data_records
+            LEFT JOIN users AS reporter
+                ON reporter.user_id = suspected_data_records.reported_by_user_id
+            WHERE suspected_data_records.station_id = %s
+              AND suspected_data_records.status <> 'Resolved'
+            ORDER BY suspected_data_records.created_at DESC,
+                suspected_data_records.suspected_data_id DESC""", (station_id,))
+        candidates = cursor.fetchall()
+        matches = maintenance_qc_matches(cursor, station_id, candidates)
+        return {"items": [
+            {
+                "suspected_data_id": candidate[0],
+                "issue": candidate[1],
+                "description": candidate[2],
+                "status": candidate[3],
+                "reported_at": candidate[4],
+                "reported_by": candidate[5],
+                "matching_instrument_ids": matches[candidate[0]],
+            }
+            for candidate in candidates if matches[candidate[0]]
+        ]}
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if connection.is_connected():
+            connection.close()
+
+
 @app.put("/maintenance/{maintenance_id}")
 def update_maintenance_record(
     maintenance_id: int,
@@ -2960,44 +3797,62 @@ def update_maintenance_record(
             raise HTTPException(status_code=404, detail="Maintenance record not found")
 
         cursor.execute(
-            "SELECT station_id, station_code, station_name FROM stations WHERE station_id = %s",
+            "SELECT station_id, station_code, station_name, station_category, district FROM stations WHERE station_id = %s",
             (record.station_id,),
         )
         station = cursor.fetchone()
         if station is None:
             raise HTTPException(status_code=404, detail="Station not found")
-
-        instrument_ids, details, issue, activity_done, recommendations = maintenance_instrument_payload(record)
-        placeholders = ", ".join(["%s"] * len(instrument_ids))
-        cursor.execute(
-            f"""
-            SELECT instruments.instrument_id
-            FROM instruments
-            INNER JOIN instrument_station_categories
-                ON instrument_station_categories.instrument_id = instruments.instrument_id
-            INNER JOIN stations
-                ON stations.station_id = %s
-                AND stations.station_category =
-                    instrument_station_categories.station_category
-            WHERE instruments.instrument_id IN ({placeholders})
-                AND instruments.is_active = TRUE
-            """,
-            (record.station_id, *instrument_ids),
-        )
-        if {row[0] for row in cursor.fetchall()} != set(instrument_ids):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "One or more selected instruments are unavailable for this "
-                    "station category"
-                ),
+        existing_qc_links = {
+            (link["suspected_data_id"], link["instrument_id"])
+            for link in before.get("qc_resolution_links", [])
+        }
+        if before.get("station_id") != record.station_id:
+            if existing_qc_links:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This maintenance record has transferred QC work and its station cannot be changed",
+                )
+            cursor.execute(
+                "SELECT 1 FROM maintenance_arg_downloads WHERE maintenance_id = %s",
+                (maintenance_id,),
             )
+            if cursor.fetchone() is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Remove the downloaded ARG data before changing the maintenance station",
+                )
+
+        maintenance_team = maintenance_team_for_record(
+            cursor, record.maintenance_team_id, station[4], record.maintenance_date)
+        technicians = (maintenance_team["technicians"] if maintenance_team
+                       else record.technicians.strip())
+        instrument_ids, details, issue, activity_done, recommendations = maintenance_instrument_payload(record)
+        ensure_maintenance_instruments_installed(cursor, record.station_id, instrument_ids)
+        qc_links = maintenance_qc_link_payload(
+            cursor, record.station_id, instrument_ids, record.qc_resolution_links)
+        submitted_qc_links = {
+            (link.suspected_data_id, link.instrument_id) for link in qc_links
+        }
+        if not existing_qc_links.issubset(submitted_qc_links):
+            raise HTTPException(
+                status_code=409,
+                detail="Transferred QC links cannot be removed. Create a new maintenance record for a different correction.",
+            )
+        checklist, checklist_issue, checklist_activity, checklist_recommendations = maintenance_checklist_payload(
+            record, station[3])
+        if not instrument_ids and not checklist:
+            raise HTTPException(status_code=400, detail="Enter maintenance details for an installed instrument or station check")
+        issue = merge_maintenance_summaries(issue, checklist_issue)
+        activity_done = merge_maintenance_summaries(activity_done, checklist_activity)
+        recommendations = merge_maintenance_summaries(recommendations, checklist_recommendations)
 
         cursor.execute(
             """
             UPDATE maintenance_records
             SET station_id = %s,
                 maintenance_date = %s,
+                maintenance_team_id = %s,
                 issue = %s,
                 activity_done = %s,
                 recommendations = %s,
@@ -3007,10 +3862,11 @@ def update_maintenance_record(
             (
                 record.station_id,
                 record.maintenance_date,
+                maintenance_team["maintenance_team_id"] if maintenance_team else None,
                 issue,
                 activity_done,
                 recommendations,
-                record.technicians.strip(),
+                technicians,
                 maintenance_id,
             ),
         )
@@ -3018,18 +3874,32 @@ def update_maintenance_record(
             "DELETE FROM maintenance_record_instruments WHERE maintenance_id = %s",
             (maintenance_id,),
         )
-        cursor.executemany(
-            """
-            INSERT INTO maintenance_record_instruments
-                (maintenance_id, instrument_id, issue, action_done, recommendation)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            [(maintenance_id, *detail) for detail in details],
-        )
+        if details:
+            cursor.executemany(
+                """
+                INSERT INTO maintenance_record_instruments
+                    (maintenance_id, instrument_id, issue, action_done, recommendation,
+                     recommendation_type)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [(maintenance_id, *detail) for detail in details],
+            )
+        update_maintenance_instrument_statuses(cursor, record.station_id, details, _user)
+        transfer_maintenance_qc_resolutions(
+            connection, cursor, maintenance_id, record.station_id, record.maintenance_date,
+            details, qc_links, _user)
+        cursor.execute("DELETE FROM maintenance_record_checklist_items WHERE maintenance_id = %s", (maintenance_id,))
+        if checklist:
+            cursor.executemany(
+                """INSERT INTO maintenance_record_checklist_items
+                    (maintenance_id, check_code, check_label, issue, action_done, recommendation)
+                    VALUES (%s, %s, %s, %s, %s, %s)""",
+                [(maintenance_id, *detail) for detail in checklist],
+            )
         record_entity_edit(connection, "maintenance", maintenance_id, before,
                            audit_snapshot(connection, "maintenance", maintenance_id), _user)
         connection.commit()
-        return {"message": "Maintenance record updated"}
+        return {"message": "Maintenance record updated", "qc_issues_transferred": len(qc_links)}
     except HTTPException:
         if "connection" in locals() and connection.is_connected():
             connection.rollback()
@@ -3064,6 +3934,326 @@ def delete_maintenance_record(
     except HTTPException:
         raise
     except MySQLError as exc:
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.post("/maintenance/{maintenance_id}/arg-download", status_code=201)
+async def upload_maintenance_arg_download(
+    maintenance_id: int,
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    user=Depends(require_maintenance_or_it),
+):
+    content = await request.body()
+    clean_filename = arg_download_file_details(filename, content)
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT maintenance_records.maintenance_id, maintenance_records.station_id,
+                    stations.station_category
+                FROM maintenance_records
+                INNER JOIN stations ON stations.station_id = maintenance_records.station_id
+                WHERE maintenance_records.maintenance_id = %s""",
+            (maintenance_id,),
+        )
+        maintenance = cursor.fetchone()
+        if maintenance is None:
+            raise HTTPException(status_code=404, detail="Maintenance record not found")
+        if maintenance["station_category"] != "Automatic Rain Gauge":
+            raise HTTPException(
+                status_code=400,
+                detail="Downloaded station data can only be attached to Automatic Rain Gauge maintenance",
+            )
+        cursor.execute(
+            """INSERT INTO maintenance_arg_downloads (
+                    maintenance_id, original_filename, content_type, file_size, file_data,
+                    uploaded_by_user_id, uploaded_by_username
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    original_filename = VALUES(original_filename),
+                    content_type = VALUES(content_type),
+                    file_size = VALUES(file_size),
+                    file_data = VALUES(file_data),
+                    uploaded_by_user_id = VALUES(uploaded_by_user_id),
+                    uploaded_by_username = VALUES(uploaded_by_username)""",
+            (
+                maintenance_id,
+                clean_filename,
+                request.headers.get("content-type", "application/octet-stream").split(";", 1)[0],
+                len(content),
+                content,
+                user["user_id"],
+                user["username"],
+            ),
+        )
+        connection.commit()
+        return {
+            "message": "Downloaded ARG data uploaded",
+            "maintenance_id": maintenance_id,
+            "original_filename": clean_filename,
+            "file_size": len(content),
+        }
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.get("/maintenance/{maintenance_id}/arg-download")
+def download_maintenance_arg_download(
+    maintenance_id: int,
+    user=Depends(require_password_change_complete),
+):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT maintenance_records.station_id, stations.station_category,
+                    maintenance_arg_downloads.original_filename,
+                    maintenance_arg_downloads.content_type,
+                    maintenance_arg_downloads.file_data
+                FROM maintenance_arg_downloads
+                INNER JOIN maintenance_records
+                    ON maintenance_records.maintenance_id = maintenance_arg_downloads.maintenance_id
+                INNER JOIN stations ON stations.station_id = maintenance_records.station_id
+                WHERE maintenance_arg_downloads.maintenance_id = %s""",
+            (maintenance_id,),
+        )
+        attachment = cursor.fetchone()
+        if attachment is None:
+            raise HTTPException(status_code=404, detail="No downloaded ARG data is attached to this maintenance record")
+        ensure_user_can_access_station(cursor, user, attachment["station_id"])
+        filename = attachment["original_filename"].replace('"', "")
+        return Response(
+            content=attachment["file_data"],
+            media_type=attachment["content_type"],
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if connection.is_connected():
+            connection.close()
+
+
+@app.delete("/maintenance/{maintenance_id}/arg-download", status_code=204)
+def delete_maintenance_arg_download(
+    maintenance_id: int,
+    _user=Depends(require_maintenance_or_it),
+):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        archive_deleted_item(connection, "maintenance_arg_download", maintenance_id, _user)
+        cursor = connection.cursor()
+        cursor.execute(
+            "DELETE FROM maintenance_arg_downloads WHERE maintenance_id = %s",
+            (maintenance_id,),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="No downloaded ARG data is attached to this maintenance record")
+        connection.commit()
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.get("/maintenance-teams/reference")
+def get_maintenance_team_reference(user=Depends(require_maintenance_or_it)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute("""SELECT user_id, full_name, username, department
+            FROM users WHERE is_active = TRUE ORDER BY full_name, username""")
+        users = cursor.fetchall()
+        cursor.execute("""SELECT DISTINCT district FROM stations
+            WHERE district IS NOT NULL AND TRIM(district) <> '' ORDER BY district""")
+        districts = [row["district"] for row in cursor.fetchall()]
+        return {"users": users, "districts": districts}
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if connection.is_connected():
+            connection.close()
+
+
+@app.get("/maintenance-teams")
+def get_maintenance_teams(user=Depends(require_maintenance_or_it)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor()
+        cursor.execute("""SELECT maintenance_team_id, team_name, district, period_start,
+                period_end, created_by_username, created_at, updated_at
+            FROM maintenance_teams
+            ORDER BY period_start DESC, district, team_name, maintenance_team_id DESC""")
+        rows = cursor.fetchall()
+        members_by_team = maintenance_team_member_rows(cursor, [row[0] for row in rows])
+        districts_by_team = maintenance_team_district_rows(cursor, [row[0] for row in rows])
+        return {"items": [
+            {
+                "maintenance_team_id": row[0],
+                "team_name": row[1],
+                "district": row[2],
+                "districts": districts_by_team[row[0]] or [row[2]],
+                "period_start": row[3],
+                "period_end": row[4],
+                "created_by_username": row[5],
+                "created_at": row[6],
+                "updated_at": row[7],
+                "members": members_by_team[row[0]],
+            }
+            for row in rows
+        ]}
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if connection.is_connected():
+            connection.close()
+
+
+@app.get("/maintenance-teams/available")
+def get_available_maintenance_teams(
+    station_id: int = Query(gt=0),
+    maintenance_date: date = Query(),
+    user=Depends(require_password_change_complete),
+):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor()
+        cursor.execute("SELECT station_id, district FROM stations WHERE station_id = %s", (station_id,))
+        station = cursor.fetchone()
+        if station is None:
+            raise HTTPException(status_code=404, detail="Station not found")
+        ensure_user_can_access_station(cursor, user, station_id)
+        cursor.execute("""SELECT maintenance_teams.maintenance_team_id, maintenance_teams.team_name,
+                maintenance_teams.period_start, maintenance_teams.period_end
+            FROM maintenance_teams
+            INNER JOIN maintenance_team_districts
+                ON maintenance_team_districts.maintenance_team_id = maintenance_teams.maintenance_team_id
+            WHERE maintenance_team_districts.district = %s
+                AND maintenance_teams.period_start <= %s
+                AND maintenance_teams.period_end >= %s
+            ORDER BY maintenance_teams.team_name, maintenance_teams.maintenance_team_id""",
+            (station[1], maintenance_date, maintenance_date))
+        rows = cursor.fetchall()
+        members_by_team = maintenance_team_member_rows(cursor, [row[0] for row in rows])
+        return {"items": [
+            {
+                "maintenance_team_id": row[0],
+                "team_name": row[1],
+                "districts": [station[1]],
+                "period_start": row[2],
+                "period_end": row[3],
+                "members": members_by_team[row[0]],
+            }
+            for row in rows if members_by_team[row[0]]
+        ]}
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if connection.is_connected():
+            connection.close()
+
+
+@app.post("/maintenance-teams", status_code=201)
+def add_maintenance_team(team: MaintenanceTeam, user=Depends(require_maintenance_or_it)):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor()
+        districts, member_ids, _members = maintenance_team_payload(cursor, team)
+        cursor.execute("""INSERT INTO maintenance_teams
+                (team_name, district, period_start, period_end, created_by_user_id, created_by_username)
+            VALUES (%s, %s, %s, %s, %s, %s)""",
+            (team.team_name.strip(), districts[0], team.period_start, team.period_end,
+             user["user_id"], user["username"]))
+        team_id = cursor.lastrowid
+        cursor.executemany("""INSERT INTO maintenance_team_districts (maintenance_team_id, district)
+            VALUES (%s, %s)""", [(team_id, district) for district in districts])
+        cursor.executemany("""INSERT INTO maintenance_team_members (maintenance_team_id, user_id)
+            VALUES (%s, %s)""", [(team_id, member_id) for member_id in member_ids])
+        connection.commit()
+        return {"message": "Maintenance team scheduled", "maintenance_team_id": team_id}
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.put("/maintenance-teams/{maintenance_team_id}")
+def update_maintenance_team(
+    maintenance_team_id: int,
+    team: MaintenanceTeam,
+    user=Depends(require_maintenance_or_it),
+):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor()
+        districts, member_ids, _members = maintenance_team_payload(cursor, team)
+        cursor.execute("""UPDATE maintenance_teams SET team_name = %s, district = %s,
+                period_start = %s, period_end = %s
+            WHERE maintenance_team_id = %s""",
+            (team.team_name.strip(), districts[0], team.period_start,
+             team.period_end, maintenance_team_id))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Maintenance team not found")
+        cursor.execute("DELETE FROM maintenance_team_members WHERE maintenance_team_id = %s",
+                       (maintenance_team_id,))
+        cursor.execute("DELETE FROM maintenance_team_districts WHERE maintenance_team_id = %s",
+                       (maintenance_team_id,))
+        cursor.executemany("""INSERT INTO maintenance_team_districts (maintenance_team_id, district)
+            VALUES (%s, %s)""", [(maintenance_team_id, district) for district in districts])
+        cursor.executemany("""INSERT INTO maintenance_team_members (maintenance_team_id, user_id)
+            VALUES (%s, %s)""", [(maintenance_team_id, member_id) for member_id in member_ids])
+        connection.commit()
+        return {"message": "Maintenance team updated"}
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
         raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
     finally:
         if "cursor" in locals():
@@ -4471,6 +5661,7 @@ def get_stations(
     date_from: date | None = None,
     date_to: date | None = None,
     station_category: str | None = None,
+    site_occupancy: Literal["all", "single", "shared"] = "all",
     user=Depends(require_password_change_complete),
     district: str | None = None,
     status: str | None = None,
@@ -4494,6 +5685,9 @@ def get_stations(
                 district,
                 sector,
                 station_category,
+                modem_sim_number,
+                (SELECT COUNT(*) FROM stations AS peer WHERE peer.latitude = stations.latitude
+                    AND peer.longitude = stations.longitude AND peer.altitude = stations.altitude) AS site_station_count,
                 status,
                 comment,
                 action,
@@ -4515,6 +5709,10 @@ def get_stations(
         add_filter_condition(conditions, parameters, "stations.station_category", station_category)
         add_filter_condition(conditions, parameters, "stations.status", status)
         add_filter_condition(conditions, parameters, "stations.district", district)
+        if site_occupancy != "all":
+            operator = "= 1" if site_occupancy == "single" else "> 1"
+            conditions.append("(SELECT COUNT(*) FROM stations AS peer WHERE peer.latitude = stations.latitude "
+                              "AND peer.longitude = stations.longitude AND peer.altitude = stations.altitude) " + operator)
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
         query += " ORDER BY stations.station_id"
@@ -4526,7 +5724,7 @@ def get_stations(
             search,
             [
                 "station_code", "station_name", "province", "district",
-                "sector", "station_category", "status", "comment", "action",
+                "sector", "station_category", "modem_sim_number", "status", "comment", "action",
             ],
             sort_by,
             sort_order,
@@ -4536,6 +5734,7 @@ def get_stations(
                 "latitude": "latitude", "longitude": "longitude", "altitude": "altitude",
                 "province": "province", "district": "district", "sector": "sector",
                 "station_category": "station_category",
+                "site_station_count": "site_station_count",
                 "status": "status",
                 "comment": "comment", "action": "action", "recorded_by": "recorded_by",
                 "created_at": "created_at",
@@ -4586,6 +5785,457 @@ def get_stations(
             connection.close()
 
 
+@app.get("/stations/{station_id}/profile")
+def get_station_profile(station_id: int, user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute("""SELECT station_id, station_code, station_name,
+            CAST(latitude AS DOUBLE) AS latitude, CAST(longitude AS DOUBLE) AS longitude,
+            CAST(altitude AS DOUBLE) AS altitude, province, district, sector,
+            station_category, status, comment, action, created_at,
+            modem_sim_number,
+            recorded_by_username AS recorded_by FROM stations WHERE station_id = %s""", (station_id,))
+        station = cursor.fetchone()
+        if station is None:
+            raise HTTPException(status_code=404, detail="Station not found")
+        ensure_user_can_access_station(cursor, user, station_id)
+        cursor.execute("""SELECT station_id, station_code, station_name, station_category, status
+            FROM stations WHERE latitude = %s AND longitude = %s AND altitude = %s
+            AND station_id <> %s ORDER BY station_name""",
+            (station["latitude"], station["longitude"], station["altitude"], station_id))
+        colocated = cursor.fetchall()
+        if user["department"] in ASSIGNED_STATION_ROLES:
+            cursor.execute("SELECT station_id FROM user_station_assignments WHERE user_id = %s", (user["user_id"],))
+            allowed = {row["station_id"] for row in cursor.fetchall()}
+            colocated = [row for row in colocated if row["station_id"] in allowed]
+        return {"station": station, "colocated": colocated}
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+class SiteContactInput(BaseModel):
+    function: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=100)
+    contact_number: str = Field(min_length=1, max_length=50)
+
+
+def site_contact_coordinates(cursor, station_id, user, editing=False):
+    cursor.execute("SELECT latitude, longitude, altitude FROM stations WHERE station_id = %s", (station_id,))
+    station = cursor.fetchone()
+    if station is None:
+        raise HTTPException(status_code=404, detail="Station not found")
+    ensure_user_can_access_station(cursor, user, station_id)
+    if editing and user["department"] in READ_ONLY_ALL_ROLES:
+        raise HTTPException(status_code=403, detail="Site contact editing is not available for this role")
+    return station["latitude"], station["longitude"], station["altitude"]
+
+
+def site_contact_values(item):
+    values = (item.function.strip(), item.name.strip(), item.contact_number.strip())
+    if not all(values) or not any(character.isdigit() for character in values[2]):
+        raise HTTPException(status_code=422, detail="Enter a function, name, and contact number with digits")
+    return values
+
+
+def site_contacts_at(cursor, coordinates):
+    cursor.execute("""SELECT contact_id, contact_function AS function, contact_name AS name,
+        contact_number, updated_by_username, updated_at FROM station_site_contacts
+        WHERE latitude = %s AND longitude = %s AND altitude = %s
+        ORDER BY contact_name, contact_id""", coordinates)
+    return cursor.fetchall()
+
+
+@app.get("/stations/{station_id}/site-contact")
+def get_station_site_contact(station_id: int, user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        coordinates = site_contact_coordinates(cursor, station_id, user)
+        contacts = site_contacts_at(cursor, coordinates)
+        return {"contacts": contacts, "contact": contacts[0] if contacts else None}
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.put("/stations/{station_id}/site-contact")
+def save_station_site_contact(station_id: int, item: SiteContactInput,
+                              user=Depends(require_password_change_complete)):
+    values = site_contact_values(item)
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        coordinates = site_contact_coordinates(cursor, station_id, user, editing=True)
+        cursor.execute("""SELECT contact_id FROM station_site_contacts
+            WHERE latitude = %s AND longitude = %s AND altitude = %s
+            ORDER BY contact_id LIMIT 1""", coordinates)
+        existing = cursor.fetchone()
+        if existing:
+            contact_id = existing["contact_id"]
+            cursor.execute("SELECT * FROM station_site_contacts WHERE contact_id = %s", (contact_id,))
+            before = cursor.fetchone()
+            cursor.execute("""UPDATE station_site_contacts SET contact_function = %s,
+                contact_name = %s, contact_number = %s, updated_by_username = %s
+                WHERE contact_id = %s""", (*values, user["username"], contact_id))
+            cursor.execute("SELECT * FROM station_site_contacts WHERE contact_id = %s", (contact_id,))
+            record_entity_edit(connection, "site_contacts", contact_id, before, cursor.fetchone(), user)
+        else:
+            cursor.execute("""INSERT INTO station_site_contacts
+                (latitude, longitude, altitude, contact_function, contact_name, contact_number,
+                 created_by_username, updated_by_username)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (*coordinates, *values, user["username"], user["username"]))
+            contact_id = cursor.lastrowid
+        connection.commit()
+        cursor.execute("""SELECT contact_id, contact_function AS function, contact_name AS name,
+            contact_number, updated_by_username, updated_at FROM station_site_contacts
+            WHERE contact_id = %s""", (contact_id,))
+        return {"contact": cursor.fetchone()}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.post("/stations/{station_id}/site-contacts", status_code=201)
+def add_station_site_contact(station_id: int, item: SiteContactInput,
+                             user=Depends(require_password_change_complete)):
+    values = site_contact_values(item)
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        coordinates = site_contact_coordinates(cursor, station_id, user, editing=True)
+        cursor.execute("""INSERT INTO station_site_contacts
+            (latitude, longitude, altitude, contact_function, contact_name, contact_number,
+             created_by_username, updated_by_username)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (*coordinates, *values, user["username"], user["username"]))
+        contact_id = cursor.lastrowid
+        connection.commit()
+        cursor.execute("""SELECT contact_id, contact_function AS function, contact_name AS name,
+            contact_number, updated_by_username, updated_at FROM station_site_contacts
+            WHERE contact_id = %s""", (contact_id,))
+        return {"contact": cursor.fetchone()}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.put("/stations/{station_id}/site-contacts/{contact_id}")
+def update_station_site_contact(station_id: int, contact_id: int, item: SiteContactInput,
+                                user=Depends(require_password_change_complete)):
+    values = site_contact_values(item)
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        coordinates = site_contact_coordinates(cursor, station_id, user, editing=True)
+        cursor.execute("""SELECT * FROM station_site_contacts WHERE contact_id = %s
+            AND latitude = %s AND longitude = %s AND altitude = %s""", (contact_id, *coordinates))
+        before = cursor.fetchone()
+        if before is None:
+            raise HTTPException(status_code=404, detail="Site contact not found")
+        cursor.execute("""UPDATE station_site_contacts SET contact_function = %s,
+            contact_name = %s, contact_number = %s, updated_by_username = %s
+            WHERE contact_id = %s""", (*values, user["username"], contact_id))
+        cursor.execute("SELECT * FROM station_site_contacts WHERE contact_id = %s", (contact_id,))
+        record_entity_edit(connection, "site_contacts", contact_id, before, cursor.fetchone(), user)
+        connection.commit()
+        cursor.execute("""SELECT contact_id, contact_function AS function, contact_name AS name,
+            contact_number, updated_by_username, updated_at FROM station_site_contacts
+            WHERE contact_id = %s""", (contact_id,))
+        return {"contact": cursor.fetchone()}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.delete("/stations/{station_id}/site-contacts/{contact_id}", status_code=204)
+def delete_station_site_contact(station_id: int, contact_id: int,
+                                user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        coordinates = site_contact_coordinates(cursor, station_id, user, editing=True)
+        cursor.execute("""SELECT contact_id FROM station_site_contacts WHERE contact_id = %s
+            AND latitude = %s AND longitude = %s AND altitude = %s""", (contact_id, *coordinates))
+        if cursor.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Site contact not found")
+        archive_deleted_item(connection, "site_contacts", contact_id, user)
+        cursor.execute("""DELETE FROM station_site_contacts WHERE contact_id = %s
+            AND latitude = %s AND longitude = %s AND altitude = %s""", (contact_id, *coordinates))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Site contact not found")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+def parse_site_contact_upload(content):
+    try:
+        source = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Contact file must use UTF-8 encoding") from exc
+    if not source.strip():
+        raise HTTPException(status_code=400, detail="Contact file is empty")
+    delimiter = "\t" if "\t" in source.splitlines()[0] else ","
+    reader = csv.DictReader(io.StringIO(source), delimiter=delimiter)
+    headers = {(header or "").strip().lower().replace(" ", "_"): header
+               for header in reader.fieldnames or []}
+    required = {
+        "station_name": ("station_name",),
+        "function": ("function", "contact_function"),
+        "name": ("volunteer_name", "contact_name", "name"),
+        "phone": ("volunteer_phone", "contact_number", "phone"),
+    }
+    columns = {field: next((headers[alias] for alias in aliases if alias in headers), None)
+               for field, aliases in required.items()}
+    missing = [field for field, header in columns.items() if header is None]
+    if missing:
+        raise HTTPException(status_code=400, detail="Contact file is missing columns: " + ", ".join(missing))
+    contacts = []
+    seen = set()
+    duplicates = 0
+    for line, row in enumerate(reader, start=2):
+        if None in row:
+            raise HTTPException(status_code=400, detail=f"Row {line}: too many columns")
+        station_name = (row[columns["station_name"]] or "").strip()
+        values = tuple((row[columns[key]] or "").strip() for key in ("function", "name", "phone"))
+        if not station_name or len(station_name) > 100 or any(not value for value in values) or not any(c.isdigit() for c in values[2]) or any(len(value) > limit for value, limit in zip(values, (100, 100, 50))):
+            raise HTTPException(status_code=400, detail=f"Row {line}: invalid station name or contact details")
+        entry = (station_name, values)
+        if entry in seen:
+            duplicates += 1
+            continue
+        seen.add(entry)
+        contacts.append(entry)
+    if not contacts:
+        raise HTTPException(status_code=400, detail="Contact file contains no records")
+    return contacts, duplicates
+
+
+def site_contact_station_name_key(value):
+    return re.sub(r"[\s_]+", " ", value.strip().casefold())
+
+
+@app.post("/site-contacts/import")
+async def import_site_contacts(request: Request,
+                               mode: Literal["preview", "upsert"] = "preview",
+                               user=Depends(require_it)):
+    content = await request.body()
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Contact file must be 2 MB or smaller")
+    contacts, duplicates = parse_site_contact_upload(content)
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute("SELECT station_name, latitude, longitude, altitude FROM stations")
+        stations = {}
+        for row in cursor.fetchall():
+            stations.setdefault(site_contact_station_name_key(row["station_name"]), set()).add(
+                (row["latitude"], row["longitude"], row["altitude"]))
+        missing = set()
+        ambiguous = set()
+        matched_names = set()
+        requested = set()
+        for station_name, values in contacts:
+            key = site_contact_station_name_key(station_name)
+            sites = stations.get(key)
+            if not sites:
+                missing.add(station_name)
+                continue
+            if len(sites) != 1:
+                ambiguous.add(station_name)
+                continue
+            coordinates = next(iter(sites))
+            if any(value is None for value in coordinates):
+                raise HTTPException(status_code=400, detail=f"Station {station_name} has no complete site coordinates")
+            matched_names.add(key)
+            requested.add((*coordinates, *values))
+        cursor.execute("""SELECT latitude, longitude, altitude, contact_function, contact_name,
+            contact_number FROM station_site_contacts""")
+        existing = {tuple(row[field] for field in ("latitude", "longitude", "altitude",
+                    "contact_function", "contact_name", "contact_number")) for row in cursor.fetchall()}
+        new_contacts = requested - existing
+        result = {"stations": len(matched_names), "sites": len({row[:3] for row in requested}),
+                  "contacts": len(requested), "new_contacts": len(new_contacts),
+                  "already_present": len(requested) - len(new_contacts),
+                  "duplicate_rows": duplicates, "unknown_stations": sorted(missing),
+                  "ambiguous_stations": sorted(ambiguous)}
+        if mode == "upsert":
+            if missing or ambiguous:
+                raise HTTPException(status_code=400, detail="Unknown or ambiguous station names: " +
+                                    ", ".join(sorted(missing | ambiguous)[:20]))
+            if new_contacts:
+                cursor.executemany("""INSERT INTO station_site_contacts
+                    (latitude, longitude, altitude, contact_function, contact_name, contact_number,
+                     created_by_username, updated_by_username)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                    [(*row, user["username"], user["username"]) for row in new_contacts])
+            connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+STATION_PHOTO_VIEWS = {"station", "inside_box", "front", "back", "right", "left"}
+AUTOMATIC_STATION_CATEGORIES = {"Automatic Weather station", "Automatic Rain Gauge"}
+STATION_PHOTO_TYPES = {
+    "image/jpeg": {".jpg", ".jpeg"},
+    "image/png": {".png"},
+    "image/webp": {".webp"},
+}
+
+
+def check_station_photo_access(cursor, station_id, photo_view, user, editing=False):
+    if photo_view is not None and photo_view not in STATION_PHOTO_VIEWS:
+        raise HTTPException(status_code=422, detail="Unknown station photo view")
+    cursor.execute("SELECT station_id, station_category FROM stations WHERE station_id = %s", (station_id,))
+    station = cursor.fetchone()
+    if station is None:
+        raise HTTPException(status_code=404, detail="Station not found")
+    if photo_view == "inside_box" and station["station_category"] not in AUTOMATIC_STATION_CATEGORIES:
+        raise HTTPException(status_code=422, detail="Inside-box photos are for automatic stations only")
+    ensure_user_can_access_station(cursor, user, station_id)
+    if editing and user["department"] in READ_ONLY_ALL_ROLES:
+        raise HTTPException(status_code=403, detail="Photo editing is not available for this role")
+
+
+@app.get("/stations/{station_id}/photos")
+def get_station_profile_photos(station_id: int, user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        check_station_photo_access(cursor, station_id, None, user)
+        cursor.execute("""SELECT photo_view, original_filename, content_type, file_size,
+            uploaded_by_username, uploaded_at FROM station_profile_photos
+            WHERE station_id = %s ORDER BY FIELD(photo_view, 'station', 'inside_box', 'front', 'back', 'right', 'left')""",
+            (station_id,))
+        return {"items": cursor.fetchall()}
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.get("/stations/{station_id}/photos/{photo_view}")
+def get_station_profile_photo(station_id: int, photo_view: str,
+                              user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        check_station_photo_access(cursor, station_id, photo_view, user)
+        cursor.execute("""SELECT file_data, content_type FROM station_profile_photos
+            WHERE station_id = %s AND photo_view = %s""", (station_id, photo_view))
+        photo = cursor.fetchone()
+        if photo is None:
+            raise HTTPException(status_code=404, detail="Station view photo not found")
+        return Response(content=photo["file_data"], media_type=photo["content_type"],
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.post("/stations/{station_id}/photos/{photo_view}")
+async def upload_station_profile_photo(station_id: int, photo_view: str, request: Request,
+                                       filename: str = Query(min_length=1, max_length=255),
+                                       user=Depends(require_password_change_complete)):
+    if photo_view not in STATION_PHOTO_VIEWS:
+        raise HTTPException(status_code=422, detail="Unknown station photo view")
+    if user["department"] in READ_ONLY_ALL_ROLES:
+        raise HTTPException(status_code=403, detail="Photo editing is not available for this role")
+    clean_filename = Path(filename).name
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    if Path(clean_filename).suffix.lower() not in STATION_PHOTO_TYPES.get(content_type, set()):
+        raise HTTPException(status_code=415, detail="Upload a JPG, PNG, or WebP image")
+    content = await request.body()
+    if not content:
+        raise HTTPException(status_code=400, detail="The station photo is empty")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="The maximum photo size is 10 MB")
+    signatures_match = (
+        content_type == "image/jpeg" and content.startswith(b"\xff\xd8\xff")
+        or content_type == "image/png" and content.startswith(b"\x89PNG\r\n\x1a\n")
+        or content_type == "image/webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP"
+    )
+    if not signatures_match:
+        raise HTTPException(status_code=415, detail="The file content does not match its image type")
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        check_station_photo_access(cursor, station_id, photo_view, user, editing=True)
+        cursor.execute("""INSERT INTO station_profile_photos
+            (station_id, photo_view, original_filename, content_type, file_size,
+             file_data, uploaded_by_user_id, uploaded_by_username)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE original_filename = VALUES(original_filename),
+                content_type = VALUES(content_type), file_size = VALUES(file_size),
+                file_data = VALUES(file_data), uploaded_by_user_id = VALUES(uploaded_by_user_id),
+                uploaded_by_username = VALUES(uploaded_by_username), uploaded_at = CURRENT_TIMESTAMP""",
+            (station_id, photo_view, clean_filename, content_type, len(content), content,
+             user["user_id"], user["username"]))
+        connection.commit()
+        cursor.execute("""SELECT photo_view, original_filename, content_type, file_size,
+            uploaded_by_username, uploaded_at FROM station_profile_photos
+            WHERE station_id = %s AND photo_view = %s""", (station_id, photo_view))
+        return cursor.fetchone()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
+@app.delete("/stations/{station_id}/photos/{photo_view}", status_code=204)
+def delete_station_profile_photo(station_id: int, photo_view: str,
+                                 user=Depends(require_password_change_complete)):
+    connection = get_connection()
+    try:
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        check_station_photo_access(cursor, station_id, photo_view, user, editing=True)
+        archive_deleted_item(connection, "station_profile_photos", f"{station_id}|{photo_view}", user)
+        cursor.execute("DELETE FROM station_profile_photos WHERE station_id = %s AND photo_view = %s",
+                       (station_id, photo_view))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Station view photo not found")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        if "cursor" in locals(): cursor.close()
+        connection.close()
+
+
 @app.get("/stations/export")
 def export_stations(
     format: Literal["csv", "pdf"],
@@ -4595,6 +6245,7 @@ def export_stations(
     date_from: date | None = None,
     date_to: date | None = None,
     station_category: str | None = None,
+    site_occupancy: Literal["all", "single", "shared"] = "all",
     user=Depends(require_password_change_complete),
     district: str | None = None,
     status: str | None = None,
@@ -4608,20 +6259,21 @@ def export_stations(
         date_from=date_from,
         date_to=date_to,
         station_category=station_category,
+        site_occupancy=site_occupancy,
         user=user,
         district=district,
         status=status,
     )
     headers = [
         "Station ID", "Station", "Latitude", "Longitude", "Altitude",
-        "Province", "District", "Sector", "Category", "Station status",
+        "Province", "District", "Sector", "Category", "Modem SIM number", "Station status",
         "Comment", "Action", "Registered at", "Recorded by",
     ]
     rows = [
         [
             item["station_code"], item["station_name"], item["latitude"],
             item["longitude"], item["altitude"], item["province"],
-            item["district"], item["sector"], item["station_category"],
+            item["district"], item["sector"], item["station_category"], item["modem_sim_number"],
             item["status"], item["comment"], item["action"],
             item["created_at"], item["recorded_by"],
         ]
@@ -4832,13 +6484,14 @@ def add_station(station: Station, user=Depends(require_it)):
                 district,
                 sector,
                 station_category,
+                modem_sim_number,
                 status,
                 comment,
                 action,
                 created_by_user_id,
                 recorded_by_username
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         cursor.execute(
@@ -4853,6 +6506,7 @@ def add_station(station: Station, user=Depends(require_it)):
                 station.district.strip(),
                 station.sector.strip(),
                 station.station_category,
+                station_modem_sim(station),
                 station.status.strip(),
                 station.comment.strip() if station.comment else None,
                 station.action.strip() if station.action else None,
@@ -4943,6 +6597,7 @@ async def import_stations(
                 sector=row.get("sector") or "",
                 station_category=normalize_station_category(row.get("station_category") or row.get("category") or ""),
                 status=imported_status,
+                modem_sim_number=row.get("modem_sim_number") or None,
                 comment=row.get("comment") or None,
                 action=row.get("action") or row.get("actions") or None,
             )
@@ -5018,12 +6673,16 @@ async def import_stations(
             cursor.executemany(
             """UPDATE stations SET station_name = %s, latitude = %s, longitude = %s,
                 altitude = %s, province = %s, district = %s, sector = %s,
-                station_category = %s, status = %s, comment = %s, action = %s
+                station_category = %s,
+                modem_sim_number = CASE WHEN %s IN ('Automatic Weather station', 'Automatic Rain Gauge')
+                    THEN COALESCE(%s, modem_sim_number) ELSE NULL END,
+                status = %s, comment = %s, action = %s
                 WHERE station_id = %s""",
             [(
                 station.station_name.strip(), station.latitude, station.longitude,
                 station.altitude, station.province.strip(), station.district.strip(),
-                station.sector.strip(), station.station_category, station.status,
+                station.sector.strip(), station.station_category, station.station_category,
+                station_modem_sim(station), station.status,
                 station.comment.strip() if station.comment else None,
                 station.action.strip() if station.action else None,
                 existing[station.station_code.strip().lower()][0],
@@ -5046,13 +6705,14 @@ async def import_stations(
                 district,
                 sector,
                 station_category,
+                modem_sim_number,
                 status,
                 comment,
                 action,
                 created_by_user_id,
                 recorded_by_username
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             [
                 (
@@ -5065,6 +6725,7 @@ async def import_stations(
                     station.district.strip(),
                     station.sector.strip(),
                     station.station_category,
+                    station_modem_sim(station),
                     station.status.strip(),
                     station.comment.strip() if station.comment else None,
                     station.action.strip() if station.action else None,
@@ -5144,6 +6805,7 @@ def update_station(
                 district = %s,
                 sector = %s,
                 station_category = %s,
+                modem_sim_number = %s,
                 status = %s,
                 comment = %s,
                 action = %s
@@ -5159,6 +6821,7 @@ def update_station(
                 station.district.strip(),
                 station.sector.strip(),
                 station.station_category,
+                station_modem_sim(station),
                 station.status.strip(),
                 station.comment.strip() if station.comment else None,
                 station.action.strip() if station.action else None,
@@ -7218,6 +8881,25 @@ def get_maintenance_reports(
         if "connection" in locals() and connection.is_connected(): connection.close()
 
 
+def validate_report_site_stations(stations, selected_station_ids, station_scope="all"):
+    by_id = {row[0]: row for row in stations}
+    selected = [by_id.get(station_id) for station_id in selected_station_ids]
+    if any(row is None for row in selected):
+        raise HTTPException(status_code=400, detail="One or more selected stations do not exist")
+    if station_scope == "all":
+        return
+    automatic_sites = {
+        tuple(row[2:5]) for row in stations
+        if row[1] == "Automatic Weather station" and all(value is not None for value in row[2:5])
+    }
+    manual_categories = {"Rainfall Station", "Climatic Station", "Principal Station"}
+    for row in selected:
+        site = tuple(row[2:5])
+        if (any(value is None for value in site) or site not in automatic_sites
+                or row[1] not in manual_categories | {"Automatic Weather station"}):
+            raise HTTPException(status_code=400, detail="Select only automatic weather stations or same-site manual stations")
+
+
 @app.post("/maintenance-reports", status_code=201)
 async def upload_maintenance_report(
     request: Request,
@@ -7226,6 +8908,7 @@ async def upload_maintenance_report(
     station_ids: str = Query(min_length=1),
     filename: str = Query(min_length=1, max_length=255),
     notes: str | None = Query(default=None, max_length=2000),
+    station_scope: Literal["aws_site", "all"] = "all",
     user=Depends(require_maintenance_or_it),
 ):
     if period_end < period_start:
@@ -7248,13 +8931,10 @@ async def upload_maintenance_report(
         connection = get_connection()
         ensure_application_tables(connection)
         cursor = connection.cursor()
-        placeholders = ", ".join(["%s"] * len(selected_station_ids))
         cursor.execute(
-            f"SELECT station_id FROM stations WHERE station_id IN ({placeholders})",
-            tuple(selected_station_ids),
+            "SELECT station_id, station_category, latitude, longitude, altitude FROM stations",
         )
-        if {row[0] for row in cursor.fetchall()} != set(selected_station_ids):
-            raise HTTPException(status_code=400, detail="One or more selected stations do not exist")
+        validate_report_site_stations(cursor.fetchall(), selected_station_ids, station_scope)
         cursor.execute(
             """
             INSERT INTO maintenance_reports (
@@ -7428,6 +9108,7 @@ async def upload_pre_maintenance_report(
     station_ids: str = Query(min_length=1),
     filename: str = Query(min_length=1, max_length=255),
     notes: str | None = Query(default=None, max_length=2000),
+    station_scope: Literal["aws_site", "all"] = "all",
     user=Depends(require_maintenance_or_it),
 ):
     if period_end < period_start:
@@ -7450,13 +9131,10 @@ async def upload_pre_maintenance_report(
         connection = get_connection()
         ensure_application_tables(connection)
         cursor = connection.cursor()
-        placeholders = ", ".join(["%s"] * len(selected_station_ids))
         cursor.execute(
-            f"SELECT station_id FROM stations WHERE station_id IN ({placeholders})",
-            tuple(selected_station_ids),
+            "SELECT station_id, station_category, latitude, longitude, altitude FROM stations",
         )
-        if {row[0] for row in cursor.fetchall()} != set(selected_station_ids):
-            raise HTTPException(status_code=400, detail="One or more selected stations do not exist")
+        validate_report_site_stations(cursor.fetchall(), selected_station_ids, station_scope)
         cursor.execute(
             """
             INSERT INTO pre_maintenance_reports (
@@ -7570,6 +9248,8 @@ def get_maintenance_records(
                 stations.station_category,
                 stations.district,
                 maintenance_records.maintenance_date,
+                maintenance_records.maintenance_team_id,
+                maintenance_teams.team_name AS maintenance_team_name,
                 maintenance_records.issue,
                 maintenance_records.activity_done,
                 maintenance_records.recommendations,
@@ -7582,12 +9262,15 @@ def get_maintenance_records(
                 instruments.instrument_name,
                 maintenance_record_instruments.issue AS instrument_issue,
                 maintenance_record_instruments.action_done AS instrument_action_done,
-                maintenance_record_instruments.recommendation AS instrument_recommendation
+                maintenance_record_instruments.recommendation AS instrument_recommendation,
+                maintenance_record_instruments.recommendation_type AS instrument_recommendation_type
             FROM maintenance_records
             INNER JOIN stations
                 ON stations.station_id = maintenance_records.station_id
             LEFT JOIN users AS creator
                 ON creator.user_id = maintenance_records.created_by_user_id
+            LEFT JOIN maintenance_teams
+                ON maintenance_teams.maintenance_team_id = maintenance_records.maintenance_team_id
             LEFT JOIN maintenance_record_instruments
                 ON maintenance_record_instruments.maintenance_id =
                     maintenance_records.maintenance_id
@@ -7632,12 +9315,17 @@ def get_maintenance_records(
                     "station_category": row["station_category"],
                     "district": row["district"],
                     "maintenance_date": row["maintenance_date"],
+                    "maintenance_team_id": row["maintenance_team_id"],
+                    "maintenance_team_name": row["maintenance_team_name"],
                     "issue": row["issue"],
                     "activity_done": row["activity_done"],
                     "recommendations": row["recommendations"],
                     "technicians": row["technicians"],
                     "recorded_by": row["recorded_by"],
-                    "instruments": []
+                    "instruments": [],
+                    "checklist_items": [],
+                    "qc_links": [],
+                    "arg_download": None,
                 }
 
             if row["instrument_id"] is not None:
@@ -7647,18 +9335,82 @@ def get_maintenance_records(
                     "issue": row["instrument_issue"],
                     "action_done": row["instrument_action_done"],
                     "recommendation": row["instrument_recommendation"],
+                    "recommendation_type": row["instrument_recommendation_type"] or "none",
                 })
+
+        if records:
+            placeholders = ", ".join(["%s"] * len(records))
+            cursor.execute(
+                f"""SELECT maintenance_qc_resolutions.maintenance_id,
+                        maintenance_qc_resolutions.suspected_data_id,
+                        maintenance_qc_resolutions.instrument_id,
+                        suspected_data_records.issue, suspected_data_records.status,
+                        suspected_data_records.maintenance_outcome,
+                        suspected_data_records.maintenance_issue,
+                        suspected_data_records.how_solved,
+                        suspected_data_records.way_forward
+                    FROM maintenance_qc_resolutions
+                    INNER JOIN suspected_data_records
+                        ON suspected_data_records.suspected_data_id =
+                            maintenance_qc_resolutions.suspected_data_id
+                    WHERE maintenance_qc_resolutions.maintenance_id IN ({placeholders})
+                    ORDER BY maintenance_qc_resolutions.suspected_data_id""",
+                tuple(records),
+            )
+            for row in cursor.fetchall():
+                records[row["maintenance_id"]]["qc_links"].append({
+                    "suspected_data_id": row["suspected_data_id"],
+                    "instrument_id": row["instrument_id"],
+                    "issue": row["issue"],
+                    "status": row["status"],
+                    "maintenance_outcome": row["maintenance_outcome"],
+                    "maintenance_findings": row["maintenance_issue"],
+                    "how_solved": row["how_solved"],
+                    "way_forward": row["way_forward"],
+                })
+            cursor.execute(
+                f"""SELECT maintenance_id, check_code, check_label, issue, action_done, recommendation
+                    FROM maintenance_record_checklist_items
+                    WHERE maintenance_id IN ({placeholders}) ORDER BY check_label""",
+                tuple(records),
+            )
+            for row in cursor.fetchall():
+                records[row["maintenance_id"]]["checklist_items"].append({
+                    "check_code": row["check_code"],
+                    "check_label": row["check_label"],
+                    "issue": row["issue"],
+                    "action_done": row["action_done"],
+                    "recommendation": row["recommendation"],
+                })
+            cursor.execute(
+                f"""SELECT maintenance_id, original_filename, content_type, file_size,
+                    uploaded_by_username, uploaded_at
+                    FROM maintenance_arg_downloads
+                    WHERE maintenance_id IN ({placeholders})""",
+                tuple(records),
+            )
+            for row in cursor.fetchall():
+                records[row["maintenance_id"]]["arg_download"] = {
+                    "original_filename": row["original_filename"],
+                    "content_type": row["content_type"],
+                    "file_size": row["file_size"],
+                    "uploaded_by_username": row["uploaded_by_username"],
+                    "uploaded_at": row["uploaded_at"],
+                }
 
         items = list(records.values())
         for item in items:
             item["instrument_search"] = " ".join(
-                " ".join(str(instrument.get(key) or "") for key in
+                " ".join(str(entry.get(key) or "") for key in
                          ("instrument_name", "issue", "action_done", "recommendation"))
-                for instrument in item["instruments"]
+                for entry in [*item["instruments"], *[
+                    {"instrument_name": checklist["check_label"], **checklist}
+                    for checklist in item["checklist_items"]
+                ]]
             )
         items = filter_sort_collection(
             items, search,
-            ["station_code", "station_name", "issue", "activity_done", "recommendations", "technicians", "instrument_search"],
+            ["station_code", "station_name", "issue", "activity_done", "recommendations", "maintenance_team_name", "technicians", "instrument_search"],
             sort_by, sort_order,
             {"maintenance_id": "maintenance_id", "station": "station_name", "maintenance_date": "maintenance_date", "instruments": "instrument_search", "issue": "issue", "activity_done": "activity_done", "recommendations": "recommendations", "technicians": "technicians", "recorded_by": "recorded_by"},
             date_from, date_to, "maintenance_date",
@@ -7708,7 +9460,7 @@ def get_instrument_maintenance_history(
         ensure_user_can_access_station(cursor, user, station_id)
         cursor.execute("""SELECT record.maintenance_id, record.maintenance_date,
                 record.technicians, COALESCE(record.recorded_by_username, creator.username) AS recorded_by,
-                link.issue, link.action_done, link.recommendation
+                link.issue, link.action_done, link.recommendation, link.recommendation_type
             FROM maintenance_record_instruments AS link
             JOIN maintenance_records AS record ON record.maintenance_id = link.maintenance_id
             LEFT JOIN users AS creator ON creator.user_id = record.created_by_user_id
@@ -7760,14 +9512,23 @@ def export_maintenance(
     district: str | None = None,
 ):
     items = get_maintenance_records(station_id, None, 100, search, sort_by, sort_order, date_from, date_to, user, district)
-    headers = ["Visit ID", "Station", "Date", "Instrument", "Issue", "Action done", "Recommendation", "Technicians", "Recorded by"]
-    rows = [[item["maintenance_id"], f'{item["station_code"]} - {item["station_name"]}',
-             item["maintenance_date"], instrument["instrument_name"], instrument["issue"],
-             instrument["action_done"], instrument["recommendation"], item["technicians"],
+    headers = ["Visit ID", "Station", "Date", "Instrument", "Findings", "Performed activities", "Recommendations", "Maintenance team", "Technicians", "Recorded by"]
+    rows = []
+    for item in items:
+        entries = [*item["instruments"], *[
+            {"instrument_name": check["check_label"], **check}
+            for check in item.get("checklist_items", [])
+        ]]
+        if not entries:
+            entries = [{"instrument_name": "Not specified", "issue": item["issue"],
+                        "action_done": item["activity_done"], "recommendation": item["recommendations"]}]
+        rows.extend([
+            [item["maintenance_id"], f'{item["station_code"]} - {item["station_name"]}',
+             item["maintenance_date"], entry["instrument_name"], entry["issue"],
+              entry["action_done"], entry["recommendation"], item.get("maintenance_team_name") or "-", item["technicians"],
              item["recorded_by"]]
-            for item in items for instrument in (item["instruments"] or [{
-                "instrument_name": "Not specified", "issue": item["issue"],
-                "action_done": item["activity_done"], "recommendation": item["recommendations"]}])]
+            for entry in entries
+        ])
     return csv_download("maintenance.csv", headers, rows) if format == "csv" else pdf_download("maintenance.pdf", "Maintenance Records", headers, rows, user["username"])
 
 
@@ -7783,49 +9544,36 @@ def add_maintenance_record(
 
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT station_id FROM stations WHERE station_id = %s",
+            "SELECT station_id, station_category, district FROM stations WHERE station_id = %s",
             (record.station_id,)
         )
+        station = cursor.fetchone()
 
-        if cursor.fetchone() is None:
+        if station is None:
             raise HTTPException(status_code=404, detail="Station not found")
 
+        maintenance_team = maintenance_team_for_record(
+            cursor, record.maintenance_team_id, station[2], record.maintenance_date)
+        technicians = (maintenance_team["technicians"] if maintenance_team
+                       else record.technicians.strip())
         instrument_ids, details, issue, activity_done, recommendations = maintenance_instrument_payload(record)
-        placeholders = ", ".join(["%s"] * len(instrument_ids))
-        cursor.execute(
-            f"""
-            SELECT instruments.instrument_id
-            FROM instruments
-            INNER JOIN instrument_station_categories
-                ON instrument_station_categories.instrument_id = instruments.instrument_id
-            INNER JOIN stations
-                ON stations.station_id = %s
-                AND stations.station_category =
-                    instrument_station_categories.station_category
-            WHERE instruments.instrument_id IN ({placeholders})
-                AND instruments.is_active = TRUE
-            """,
-            (record.station_id, *instrument_ids)
-        )
-
-        available_instrument_ids = {
-            row[0] for row in cursor.fetchall()
-        }
-
-        if available_instrument_ids != set(instrument_ids):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "One or more selected instruments are unavailable for this "
-                    "station category"
-                )
-            )
+        ensure_maintenance_instruments_installed(cursor, record.station_id, instrument_ids)
+        qc_links = maintenance_qc_link_payload(
+            cursor, record.station_id, instrument_ids, record.qc_resolution_links)
+        checklist, checklist_issue, checklist_activity, checklist_recommendations = maintenance_checklist_payload(
+            record, station[1])
+        if not instrument_ids and not checklist:
+            raise HTTPException(status_code=400, detail="Enter maintenance details for an installed instrument or station check")
+        issue = merge_maintenance_summaries(issue, checklist_issue)
+        activity_done = merge_maintenance_summaries(activity_done, checklist_activity)
+        recommendations = merge_maintenance_summaries(recommendations, checklist_recommendations)
 
         cursor.execute(
             """
             INSERT INTO maintenance_records (
                 station_id,
                 maintenance_date,
+                maintenance_team_id,
                 issue,
                 activity_done,
                 recommendations,
@@ -7833,41 +9581,56 @@ def add_maintenance_record(
                 created_by_user_id,
                 recorded_by_username
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 record.station_id,
                 record.maintenance_date,
+                maintenance_team["maintenance_team_id"] if maintenance_team else None,
                 issue,
                 activity_done,
                 recommendations,
-                record.technicians.strip(),
+                technicians,
                 user["user_id"],
                 user["username"],
             )
         )
         maintenance_id = cursor.lastrowid
-        cursor.executemany(
-            """
-            INSERT INTO maintenance_record_instruments (
-                maintenance_id,
-                instrument_id,
-                issue,
-                action_done,
-                recommendation
+        if details:
+            cursor.executemany(
+                """
+                INSERT INTO maintenance_record_instruments (
+                    maintenance_id,
+                    instrument_id,
+                    issue,
+                    action_done,
+                    recommendation,
+                    recommendation_type
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [
+                    (maintenance_id, *detail)
+                    for detail in details
+                ]
             )
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            [
-                (maintenance_id, *detail)
-                for detail in details
-            ]
-        )
+        update_maintenance_instrument_statuses(cursor, record.station_id, details, user)
+        transfer_maintenance_qc_resolutions(
+            connection, cursor, maintenance_id, record.station_id, record.maintenance_date,
+            details, qc_links, user)
+        if checklist:
+            cursor.executemany(
+                """INSERT INTO maintenance_record_checklist_items
+                    (maintenance_id, check_code, check_label, issue, action_done, recommendation)
+                    VALUES (%s, %s, %s, %s, %s, %s)""",
+                [(maintenance_id, *detail) for detail in checklist],
+            )
         connection.commit()
 
         return {
             "message": "Maintenance record added successfully",
-            "maintenance_id": maintenance_id
+            "maintenance_id": maintenance_id,
+            "qc_issues_transferred": len(qc_links),
         }
 
     except HTTPException:
@@ -7902,6 +9665,7 @@ def get_suspected_data_records(
     date_to: date | None = None,
     user=Depends(require_suspected_data_access),
     district: str | None = None,
+    station_category: str | None = None,
 ):
     try:
         connection = get_connection()
@@ -7924,6 +9688,7 @@ def get_suspected_data_records(
                 suspected_data_records.maintenance_issue,
                 suspected_data_records.how_solved,
                 suspected_data_records.maintenance_outcome,
+                suspected_data_records.maintenance_recommendation,
                 suspected_data_records.way_forward,
                 COALESCE(
                     suspected_data_records.resolved_by_username,
@@ -7955,6 +9720,7 @@ def get_suspected_data_records(
         parameters = []
         add_filter_condition(conditions, parameters, "suspected_data_records.station_id", station_id)
         add_filter_condition(conditions, parameters, "stations.district", district)
+        add_filter_condition(conditions, parameters, "stations.station_category", station_category)
         add_filter_condition(conditions, parameters, "suspected_data_records.status", status)
         if user["department"] in ASSIGNED_STATION_ROLES:
             conditions.append(
@@ -7973,22 +9739,25 @@ def get_suspected_data_records(
         cursor.execute(query, tuple(parameters))
         items = filter_sort_collection(
             cursor.fetchall(), search,
-            ["station_code", "station_name", "issue", "description", "status", "reported_by", "resolved_by", "maintenance_outcome", "way_forward", "final_comment"],
+            ["station_code", "station_name", "district", "issue", "description", "status", "reported_by", "resolved_by", "maintenance_outcome", "maintenance_recommendation", "way_forward", "final_comment"],
             sort_by, sort_order,
-            {"reported_at": "reported_at", "station": "station_name", "measurement": "issue", "description": "description", "reported_by": "reported_by", "maintenance_date": "maintenance_date", "maintenance_findings": "maintenance_issue", "how_solved": "how_solved", "maintenance_outcome": "maintenance_outcome", "way_forward": "way_forward", "resolved_by": "resolved_by", "status": "status", "resolved_at": "resolved_at", "final_is_solved": "final_is_solved", "final_comment": "final_comment", "final_reviewed_by": "final_reviewed_by", "final_reviewed_at": "final_reviewed_at"},
+            {"reported_at": "reported_at", "station": "station_name", "district": "district", "measurement": "issue", "description": "description", "reported_by": "reported_by", "maintenance_date": "maintenance_date", "maintenance_findings": "maintenance_issue", "how_solved": "how_solved", "maintenance_outcome": "maintenance_outcome", "maintenance_recommendation": "maintenance_recommendation", "way_forward": "way_forward", "resolved_by": "resolved_by", "status": "status", "resolved_at": "resolved_at", "final_is_solved": "final_is_solved", "final_comment": "final_comment", "final_reviewed_by": "final_reviewed_by", "final_reviewed_at": "final_reviewed_at"},
             date_from, date_to, "reported_at",
         )
         statuses = {}
         measurements = {}
+        districts = {}
         for item in items:
             statuses[item["status"]] = statuses.get(item["status"], 0) + 1
             measurements[item["issue"]] = measurements.get(item["issue"], 0) + 1
+            district_name = item["district"] or "Unassigned"
+            districts[district_name] = districts.get(district_name, 0) + 1
         resolved = sum(item["status"] == "Resolved" for item in items)
         summary = {
             "reported": len(items), "open": len(items) - resolved,
             "resolved": resolved,
             "reviewed": sum(bool(item["final_reviewed_at"]) for item in items),
-            "statuses": statuses, "measurements": measurements,
+            "statuses": statuses, "measurements": measurements, "districts": districts,
         }
         return paginate_collection(items, page, page_size, summary)
     except MySQLError as exc:
@@ -8008,10 +9777,11 @@ def export_suspected_data(
     sort_order: Literal["asc", "desc"] = "desc", date_from: date | None = None,
     date_to: date | None = None, user=Depends(require_suspected_data_access),
     district: str | None = None,
+    station_category: str | None = None,
 ):
-    items = get_suspected_data_records(station_id, status, None, 100, search, sort_by, sort_order, date_from, date_to, user, district)
-    headers = ["Station", "Measurement", "Description", "Reported by", "Reported at", "Maintenance outcome", "Way forward", "Status", "Resolved by", "Final comment", "Final reviewed by"]
-    rows = [[f'{item["station_code"]} - {item["station_name"]}', item["issue"], item["description"], item["reported_by"], item["reported_at"], item["maintenance_outcome"], item["way_forward"], item["status"], item["resolved_by"], item["final_comment"], item["final_reviewed_by"]] for item in items]
+    items = get_suspected_data_records(station_id, status, None, 100, search, sort_by, sort_order, date_from, date_to, user, district, station_category)
+    headers = ["Station", "District", "Measurement", "Description", "Reported by", "Reported at", "Maintenance outcome", "Maintenance recommendation", "Way forward", "Status", "Resolved by", "Final comment", "Final reviewed by"]
+    rows = [[f'{item["station_code"]} - {item["station_name"]}', item["district"], item["issue"], item["description"], item["reported_by"], item["reported_at"], item["maintenance_outcome"], item["maintenance_recommendation"], item["way_forward"], item["status"], item["resolved_by"], item["final_comment"], item["final_reviewed_by"]] for item in items]
     return csv_download("qc-records.csv", headers, rows) if format == "csv" else pdf_download("qc-records.pdf", "Quality Control Records", headers, rows, user["username"])
 
 
@@ -8084,7 +9854,7 @@ def add_suspected_data_record(
 def update_suspected_data_record(
     suspected_data_id: int,
     record: SuspectedDataUpdate,
-    user=Depends(require_maintenance_or_it),
+    user=Depends(require_qc_or_maintenance_or_it),
 ):
     if record.maintenance_date is None:
         raise HTTPException(
@@ -8283,6 +10053,464 @@ def delete_suspected_data_record(
     except HTTPException:
         raise
     except MySQLError as exc:
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+def add_audit_finding_update(cursor, audit_finding_id, action_type, note,
+                             status_after, user):
+    cursor.execute(
+        """
+        INSERT INTO audit_finding_updates (
+            audit_finding_id, action_type, note, status_after,
+            recorded_by_user_id, recorded_by_username
+        ) VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (
+            audit_finding_id, action_type, note, status_after,
+            user["user_id"], user["username"],
+        ),
+    )
+
+
+def create_audit_notifications(cursor, recipient_ids, notification_type, title,
+                               message, related_record_type, related_record_id):
+    recipients = sorted({recipient_id for recipient_id in recipient_ids if recipient_id})
+    if not recipients:
+        return
+    cursor.executemany(
+        """
+        INSERT INTO notifications (
+            user_id, notification_type, title, message,
+            related_record_type, related_record_id
+        ) VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        [
+            (recipient_id, notification_type, title, message,
+             related_record_type, related_record_id)
+            for recipient_id in recipients
+        ],
+    )
+
+
+def audit_all_active_user_ids(cursor):
+    cursor.execute("SELECT user_id FROM users WHERE is_active = TRUE")
+    return [row["user_id"] if isinstance(row, dict) else row[0]
+            for row in cursor.fetchall()]
+
+
+def audit_follow_up_user_ids(cursor, finding, include_auditor=False):
+    """Notify the assigned team and the observers assigned to the audited station."""
+    cursor.execute(
+        """
+        SELECT DISTINCT users.user_id
+        FROM users
+        LEFT JOIN user_station_assignments
+            ON user_station_assignments.user_id = users.user_id
+        WHERE users.is_active = TRUE
+          AND (
+              users.department = %s
+              OR (
+                  users.department IN ('Observation Officer', 'Observation Supervisor')
+                  AND user_station_assignments.station_id = %s
+              )
+              OR (%s = TRUE AND users.user_id = %s)
+              OR users.department IN (
+                  'Admin', 'Observation Supervisor at HQ',
+                  'Data Quality Control Officer', 'Observation Processing Officer',
+                  'Data Quality Control Specialist', 'Division Manager'
+              )
+          )
+        """,
+        (
+            finding["auditee_team"], finding["station_id"], include_auditor,
+            finding.get("reported_by_user_id"),
+        ),
+    )
+    return [row["user_id"] if isinstance(row, dict) else row[0]
+            for row in cursor.fetchall()]
+
+
+def user_can_resolve_audit_finding(cursor, user, finding):
+    if user["department"] == "Admin" or user["department"] == finding["auditee_team"]:
+        return True
+    if user["department"] not in ASSIGNED_STATION_ROLES:
+        return False
+    cursor.execute(
+        """
+        SELECT 1 FROM user_station_assignments
+        WHERE user_id = %s AND station_id = %s
+        """,
+        (user["user_id"], finding["station_id"]),
+    )
+    return cursor.fetchone() is not None
+
+
+def audit_finding_related_type(audit_type):
+    return "internal_audit" if audit_type == "Internal" else "external_audit"
+
+
+@app.get("/audit-findings")
+def list_audit_findings(
+    audit_type: Literal["Internal", "External"],
+    station_id: str | None = None,
+    resolution_status: str | None = None,
+    auditee_team: str | None = None,
+    non_conformity: str | None = None,
+    page: int | None = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=10, le=100),
+    search: str | None = Query(default=None, max_length=100),
+    sort_by: str = "reported_at",
+    sort_order: Literal["asc", "desc"] = "desc",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user=Depends(require_audit_access),
+):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        query = """
+            SELECT
+                audit_findings.audit_finding_id,
+                audit_findings.audit_type,
+                audit_findings.station_id,
+                stations.station_code,
+                stations.station_name,
+                stations.district,
+                audit_findings.identified_issue,
+                audit_findings.non_conformity,
+                audit_findings.is_first_occurrence,
+                audit_findings.auditee_team,
+                COALESCE(audit_findings.reported_by_username, reporter.username) AS reported_by,
+                audit_findings.reported_by_user_id,
+                audit_findings.resolution_taken,
+                audit_findings.resolution_status,
+                COALESCE(audit_findings.resolved_by_username, resolver.username) AS resolved_by,
+                audit_findings.resolved_at,
+                audit_findings.auditor_review_status,
+                audit_findings.auditor_review_comment,
+                COALESCE(audit_findings.reviewed_by_username, reviewer.username) AS reviewed_by,
+                audit_findings.reviewed_at,
+                audit_findings.created_at AS reported_at,
+                audit_findings.updated_at
+            FROM audit_findings
+            INNER JOIN stations ON stations.station_id = audit_findings.station_id
+            LEFT JOIN users AS reporter ON reporter.user_id = audit_findings.reported_by_user_id
+            LEFT JOIN users AS resolver ON resolver.user_id = audit_findings.resolved_by_user_id
+            LEFT JOIN users AS reviewer ON reviewer.user_id = audit_findings.reviewed_by_user_id
+            WHERE audit_findings.audit_type = %s
+        """
+        parameters = [audit_type]
+        conditions = []
+        add_filter_condition(conditions, parameters, "audit_findings.station_id", station_id)
+        add_filter_condition(conditions, parameters, "audit_findings.resolution_status", resolution_status)
+        add_filter_condition(conditions, parameters, "audit_findings.auditee_team", auditee_team)
+        add_filter_condition(conditions, parameters, "audit_findings.non_conformity", non_conformity)
+        if conditions:
+            query += " AND " + " AND ".join(conditions)
+        query += " ORDER BY audit_findings.created_at DESC, audit_findings.audit_finding_id DESC"
+        cursor.execute(query, tuple(parameters))
+        items = filter_sort_collection(
+            cursor.fetchall(), search,
+            [
+                "station_code", "station_name", "district", "identified_issue",
+                "non_conformity", "auditee_team", "reported_by",
+                "resolution_taken", "resolution_status", "resolved_by",
+                "auditor_review_status", "auditor_review_comment", "reviewed_by",
+            ],
+            sort_by, sort_order,
+            {
+                "reported_at": "reported_at", "station": "station_name",
+                "district": "district", "issue": "identified_issue",
+                "non_conformity": "non_conformity", "auditee_team": "auditee_team",
+                "reported_by": "reported_by", "resolution": "resolution_taken",
+                "resolution_status": "resolution_status", "resolved_by": "resolved_by",
+                "resolved_at": "resolved_at", "auditor_review": "auditor_review_status",
+                "reviewed_by": "reviewed_by", "reviewed_at": "reviewed_at",
+            },
+            date_from, date_to, "reported_at",
+        )
+        status_counts, severity_counts, team_counts = {}, {}, {}
+        for item in items:
+            status = item["resolution_status"]
+            severity = item["non_conformity"]
+            team = item["auditee_team"]
+            status_counts[status] = status_counts.get(status, 0) + 1
+            severity_counts[severity] = severity_counts.get(severity, 0) + 1
+            team_counts[team] = team_counts.get(team, 0) + 1
+        summary = {
+            "total": len(items),
+            "open": sum(item["resolution_status"] in ("Open", "Under Resolution", "Reopened") for item in items),
+            "resolved": sum(item["resolution_status"] == "Resolved" for item in items),
+            "closed": sum(item["resolution_status"] == "Closed" for item in items),
+            "first_occurrence": sum(bool(item["is_first_occurrence"]) for item in items),
+            "statuses": status_counts,
+            "severities": severity_counts,
+            "teams": team_counts,
+        }
+        return paginate_collection(items, page, page_size, summary)
+    except MySQLError as exc:
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.get("/audit-findings/export")
+def export_audit_findings(
+    audit_type: Literal["Internal", "External"],
+    format: Literal["csv", "pdf"],
+    station_id: str | None = None,
+    resolution_status: str | None = None,
+    auditee_team: str | None = None,
+    non_conformity: str | None = None,
+    search: str | None = Query(default=None, max_length=100),
+    sort_by: str = "reported_at",
+    sort_order: Literal["asc", "desc"] = "desc",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user=Depends(require_audit_access),
+):
+    items = list_audit_findings(
+        audit_type, station_id, resolution_status, auditee_team, non_conformity,
+        None, 100, search, sort_by, sort_order, date_from, date_to, user,
+    )
+    headers = [
+        "Station", "District", "Identified issue", "Non-conformity", "First occurrence",
+        "Auditee team", "Reported by", "Reported at", "Resolution taken",
+        "Resolution status", "Resolved by", "Auditor review", "Review comment",
+        "Reviewed by", "Reviewed at",
+    ]
+    rows = [
+        [
+            f'{item["station_code"]} - {item["station_name"]}', item["district"],
+            item["identified_issue"], item["non_conformity"],
+            "Yes" if item["is_first_occurrence"] else "No", item["auditee_team"],
+            item["reported_by"], item["reported_at"], item["resolution_taken"],
+            item["resolution_status"], item["resolved_by"], item["auditor_review_status"],
+            item["auditor_review_comment"], item["reviewed_by"], item["reviewed_at"],
+        ]
+        for item in items
+    ]
+    title = f"{audit_type} Audit Findings"
+    filename = f"{audit_type.lower()}-audit-findings"
+    return (pdf_download(f"{filename}.pdf", title, headers, rows, user["username"])
+            if format == "pdf" else csv_download(f"{filename}.csv", headers, rows))
+
+
+@app.post("/audit-findings", status_code=201)
+def add_audit_finding(record: AuditFindingCreate, user=Depends(require_audit_reporter)):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT station_id, station_code, station_name FROM stations
+            WHERE station_id = %s""",
+            (record.station_id,),
+        )
+        station = cursor.fetchone()
+        if station is None:
+            raise HTTPException(status_code=404, detail="Station not found")
+        cursor.execute(
+            """
+            INSERT INTO audit_findings (
+                audit_type, station_id, identified_issue, non_conformity,
+                is_first_occurrence, auditee_team, reported_by_user_id,
+                reported_by_username, resolution_status, auditor_review_status
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Open', 'Pending')
+            """,
+            (
+                record.audit_type, record.station_id, record.identified_issue.strip(),
+                record.non_conformity, record.is_first_occurrence,
+                record.auditee_team, user["user_id"], user["username"],
+            ),
+        )
+        finding_id = cursor.lastrowid
+        add_audit_finding_update(
+            cursor, finding_id, "Reported", record.identified_issue.strip(), "Open", user,
+        )
+        create_audit_notifications(
+            cursor, audit_all_active_user_ids(cursor), "audit_finding_reported",
+            f"New {record.audit_type.lower()} audit finding",
+            f"{record.non_conformity} non-conformity at {station['station_code']} - {station['station_name']} was assigned to {record.auditee_team}.",
+            audit_finding_related_type(record.audit_type), finding_id,
+        )
+        record_entity_edit(connection, "audit_findings", finding_id, {},
+                           audit_snapshot(connection, "audit_findings", finding_id), user)
+        connection.commit()
+        return {"message": "Audit finding submitted", "audit_finding_id": finding_id}
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.put("/audit-findings/{audit_finding_id}/resolution")
+def resolve_audit_finding(
+    audit_finding_id: int,
+    resolution: AuditFindingResolution,
+    user=Depends(require_audit_access),
+):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        before = audit_snapshot(connection, "audit_findings", audit_finding_id)
+        cursor.execute(
+            """
+            SELECT audit_findings.*, stations.station_code, stations.station_name
+            FROM audit_findings
+            JOIN stations ON stations.station_id = audit_findings.station_id
+            WHERE audit_findings.audit_finding_id = %s
+            FOR UPDATE
+            """,
+            (audit_finding_id,),
+        )
+        finding = cursor.fetchone()
+        if finding is None:
+            raise HTTPException(status_code=404, detail="Audit finding not found")
+        if finding["resolution_status"] == "Closed":
+            raise HTTPException(status_code=409, detail="A closed audit finding cannot be changed")
+        if not user_can_resolve_audit_finding(cursor, user, finding):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the auditee team or assigned station observers can record this resolution",
+            )
+        cursor.execute(
+            """
+            UPDATE audit_findings
+            SET resolution_taken = %s,
+                resolution_status = %s,
+                resolved_by_user_id = %s,
+                resolved_by_username = %s,
+                resolved_at = CASE WHEN %s = 'Resolved' THEN NOW() ELSE NULL END,
+                auditor_review_status = 'Pending',
+                auditor_review_comment = NULL,
+                reviewed_by_user_id = NULL,
+                reviewed_by_username = NULL,
+                reviewed_at = NULL
+            WHERE audit_finding_id = %s
+            """,
+            (
+                resolution.resolution_taken.strip(), resolution.status,
+                user["user_id"], user["username"], resolution.status, audit_finding_id,
+            ),
+        )
+        add_audit_finding_update(
+            cursor, audit_finding_id, "Resolution", resolution.resolution_taken.strip(),
+            resolution.status, user,
+        )
+        if resolution.status == "Resolved":
+            create_audit_notifications(
+                cursor, audit_follow_up_user_ids(cursor, finding, include_auditor=True),
+                "audit_finding_resolved", "Audit finding ready for review",
+                f"{finding['station_code']} - {finding['station_name']}: {finding['audit_type']} audit finding is ready for auditor review.",
+                audit_finding_related_type(finding["audit_type"]), audit_finding_id,
+            )
+        record_entity_edit(connection, "audit_findings", audit_finding_id, before,
+                           audit_snapshot(connection, "audit_findings", audit_finding_id), user)
+        connection.commit()
+        return {"message": "Audit resolution saved"}
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
+    finally:
+        if "cursor" in locals():
+            cursor.close()
+        if "connection" in locals() and connection.is_connected():
+            connection.close()
+
+
+@app.put("/audit-findings/{audit_finding_id}/auditor-review")
+def review_audit_finding(
+    audit_finding_id: int,
+    review: AuditFindingReview,
+    user=Depends(require_audit_reporter),
+):
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        before = audit_snapshot(connection, "audit_findings", audit_finding_id)
+        cursor.execute(
+            """
+            SELECT audit_findings.*, stations.station_code, stations.station_name
+            FROM audit_findings
+            JOIN stations ON stations.station_id = audit_findings.station_id
+            WHERE audit_findings.audit_finding_id = %s
+            FOR UPDATE
+            """,
+            (audit_finding_id,),
+        )
+        finding = cursor.fetchone()
+        if finding is None:
+            raise HTTPException(status_code=404, detail="Audit finding not found")
+        if finding["resolution_status"] != "Resolved":
+            raise HTTPException(
+                status_code=409,
+                detail="The auditor can review this finding after it is marked resolved",
+            )
+        review_status = "Confirmed solved" if review.issue_solved else "Reopened"
+        resolution_status = "Closed" if review.issue_solved else "Reopened"
+        cursor.execute(
+            """
+            UPDATE audit_findings
+            SET resolution_status = %s,
+                auditor_review_status = %s,
+                auditor_review_comment = %s,
+                reviewed_by_user_id = %s,
+                reviewed_by_username = %s,
+                reviewed_at = NOW()
+            WHERE audit_finding_id = %s
+            """,
+            (
+                resolution_status, review_status, review.comment.strip(),
+                user["user_id"], user["username"], audit_finding_id,
+            ),
+        )
+        add_audit_finding_update(
+            cursor, audit_finding_id, "Auditor review", review.comment.strip(),
+            resolution_status, user,
+        )
+        create_audit_notifications(
+            cursor, audit_follow_up_user_ids(cursor, finding), "audit_finding_reviewed",
+            f"Audit finding {review_status.lower()}",
+            f"{finding['station_code']} - {finding['station_name']}: the auditor marked the {finding['audit_type'].lower()} audit finding as {review_status.lower()}.",
+            audit_finding_related_type(finding["audit_type"]), audit_finding_id,
+        )
+        record_entity_edit(connection, "audit_findings", audit_finding_id, before,
+                           audit_snapshot(connection, "audit_findings", audit_finding_id), user)
+        connection.commit()
+        return {"message": "Auditor review saved", "resolution_status": resolution_status}
+    except HTTPException:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
+        raise
+    except MySQLError as exc:
+        if "connection" in locals() and connection.is_connected():
+            connection.rollback()
         raise HTTPException(status_code=500, detail=f"Database error: {exc}") from exc
     finally:
         if "cursor" in locals():
@@ -8697,6 +10925,40 @@ def month_start(value):
         raise HTTPException(status_code=422, detail="Month must use YYYY-MM format") from exc
 
 
+def uploaded_reporting_counts(cursor, reportable_stations):
+    """Build the monthly reporting count from original uploaded observations."""
+    try:
+        from .observation_analysis_api import INDEX_LOCK
+    except ImportError:
+        from observation_analysis_api import INDEX_LOCK
+
+    index = open_index()
+    warnings = []
+    try:
+        cursor.execute("SELECT run_id, filename FROM data_upload_runs ORDER BY run_id")
+        runs = cursor.fetchall()
+        if not INDEX_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=429,
+                                detail="Uploaded observations are updating. Please retry shortly.")
+        try:
+            indexed_runs = {row[0] for row in index.execute("SELECT run_id FROM indexed_runs")}
+            for run in runs:
+                if run["run_id"] in indexed_runs:
+                    continue
+                cursor.execute("""SELECT filename, source_data, config_snapshot
+                    FROM data_upload_runs WHERE run_id = %s""", (run["run_id"],))
+                source_run = cursor.fetchone()
+                try:
+                    index_source(index, run["run_id"], stored_source(source_run), run["filename"])
+                except (TypeError, ValueError, OSError):
+                    warnings.append("One saved upload could not be read and is excluded from reporting counts.")
+        finally:
+            INDEX_LOCK.release()
+        return uploaded_reporting_stations(index, reportable_stations), warnings
+    finally:
+        index.close()
+
+
 @app.get("/volunteer-data")
 def get_volunteer_data(user=Depends(require_volunteer_data_access)):
     try:
@@ -8908,6 +11170,11 @@ def get_reporting_status(_user=Depends(require_reporting_view)):
         operational_stations = network["operational_stations"]
         under_maintenance_stations = network["under_maintenance_stations"]
         suspended_stations = network["suspended_stations"]
+        cursor.execute("""SELECT station_code FROM stations
+            WHERE status IN ('Operational', 'Under maintenance', 'Suspended')""")
+        reportable_stations = cursor.fetchall()
+        uploaded_items, upload_warnings = uploaded_reporting_counts(cursor, reportable_stations)
+        uploaded_by_month = {item["report_month"]: item for item in uploaded_items}
         cursor.execute(
             """
             SELECT reporting_status_id, DATE_FORMAT(report_month, '%Y-%m') AS report_month,
@@ -8919,6 +11186,23 @@ def get_reporting_status(_user=Depends(require_reporting_view)):
             """
         )
         items = cursor.fetchall()
+        recorded_months = {item["report_month"] for item in items}
+        expected_now = operational_stations + under_maintenance_stations + suspended_stations
+        for uploaded in uploaded_items:
+            if uploaded["report_month"] not in recorded_months:
+                items.append({
+                    "reporting_status_id": None,
+                    "report_month": uploaded["report_month"],
+                    "expected_stations": expected_now,
+                    "operational_stations": operational_stations,
+                    "under_maintenance_stations": under_maintenance_stations,
+                    "suspended_stations": suspended_stations,
+                    "reported_stations": uploaded["reported_stations"],
+                    "notes": None,
+                    "recorded_by_username": None,
+                    "updated_at": None,
+                    "reporting_source": "Uploaded observations",
+                })
         cursor.execute(
             """
             SELECT file_id, DATE_FORMAT(report_month, '%Y-%m') AS report_month,
@@ -8929,6 +11213,12 @@ def get_reporting_status(_user=Depends(require_reporting_view)):
         )
         files = {item["report_month"]: item for item in cursor.fetchall()}
         for item in items:
+            uploaded = uploaded_by_month.get(item["report_month"])
+            if uploaded:
+                item["reported_stations"] = uploaded["reported_stations"]
+                item["reporting_source"] = "Uploaded observations"
+            else:
+                item["reporting_source"] = item.get("reporting_source", "Manual historical count")
             if any(item[key] is None for key in
                    ("operational_stations", "under_maintenance_stations", "suspended_stations")):
                 item["expected_stations"] = None
@@ -8939,19 +11229,80 @@ def get_reporting_status(_user=Depends(require_reporting_view)):
                             + item["suspended_stations"])
                 item["expected_stations"] = expected
                 item["pending_stations"] = max(expected - item["reported_stations"], 0)
-                item["reporting_percent"] = reporting_percentage(item["operational_stations"], expected)
+                item["reporting_percent"] = reporting_percentage(item["reported_stations"], expected)
             item["non_reported_file"] = files.get(item["report_month"])
+        items.sort(key=lambda item: item["report_month"], reverse=True)
+        latest_reporting = items[0] if items else None
         return {
             "items": items,
+            "uploaded_reporting": uploaded_items,
+            "warnings": upload_warnings,
             "total_stations": network["total_stations"],
             "operational_stations": operational_stations,
             "under_maintenance_stations": under_maintenance_stations,
             "suspended_stations": suspended_stations,
             "closed_stations": network["closed_stations"],
             "expected_stations": operational_stations + under_maintenance_stations + suspended_stations,
-            "current_reporting_percent": reporting_percentage(
-                operational_stations, operational_stations + under_maintenance_stations + suspended_stations),
+            "current_reporting_percent": (latest_reporting or {}).get("reporting_percent", 0) or 0,
             "can_manage": _user["department"] == "Admin" or _user["department"] in DATA_OPERATIONS_ROLES,
+        }
+    finally:
+        if "cursor" in locals(): cursor.close()
+        if "connection" in locals() and connection.is_connected(): connection.close()
+
+
+@app.get("/reporting-status/stations")
+def get_reporting_stations(
+    report_month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    station_category: str | None = Query(default=None, max_length=60),
+    reporting_state: Literal["all", "reported", "non_reported", "under_maintenance", "suspended"] = "all",
+    _user=Depends(require_reporting_view),
+):
+    """List reportable stations and their upload-derived state for one month."""
+    try:
+        connection = get_connection()
+        ensure_application_tables(connection)
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute("""SELECT station_id, station_code, station_name, district,
+            station_category, status
+            FROM stations
+            WHERE status IN ('Operational', 'Under maintenance', 'Suspended')
+            ORDER BY station_category, district, station_name, station_code""")
+        stations = cursor.fetchall()
+        categories = sorted({station["station_category"] for station in stations}, key=str.casefold)
+        if station_category and station_category not in categories:
+            raise HTTPException(status_code=422, detail="Choose a valid station category")
+
+        uploaded_items, warnings = uploaded_reporting_counts(cursor, stations)
+        uploaded = next((item for item in uploaded_items if item["report_month"] == report_month), None)
+        reported_codes = set(uploaded["station_codes"]) if uploaded else set()
+        for station in stations:
+            station["reporting_status"] = "Reported" if station["station_code"] in reported_codes else "Non-reported"
+            station["uploaded_readings"] = station["reporting_status"] == "Reported"
+
+        if station_category:
+            stations = [station for station in stations if station["station_category"] == station_category]
+        summary = {
+            "reported": sum(station["reporting_status"] == "Reported" for station in stations),
+            "non_reported": sum(station["reporting_status"] == "Non-reported" for station in stations),
+            "under_maintenance": sum(station["status"] == "Under maintenance" for station in stations),
+            "suspended": sum(station["status"] == "Suspended" for station in stations),
+        }
+        if reporting_state == "reported":
+            stations = [station for station in stations if station["reporting_status"] == "Reported"]
+        elif reporting_state == "non_reported":
+            stations = [station for station in stations if station["reporting_status"] == "Non-reported"]
+        elif reporting_state == "under_maintenance":
+            stations = [station for station in stations if station["status"] == "Under maintenance"]
+        elif reporting_state == "suspended":
+            stations = [station for station in stations if station["status"] == "Suspended"]
+        return {
+            "report_month": report_month,
+            "items": stations,
+            "total": len(stations),
+            "summary": summary,
+            "categories": categories,
+            "warnings": warnings,
         }
     finally:
         if "cursor" in locals(): cursor.close()
@@ -8969,7 +11320,14 @@ def reporting_snapshot(cursor, report_month):
 def record_reporting_change(cursor, report_month, action, before, after, user, reporting_status_id=None):
     reason = user.get("edit_reason", "").strip()
     if action in {"Updated", "File uploaded"} and before and not reason:
-        raise HTTPException(status_code=422, detail="Explain the reason for this edit")
+        creator = before.get("recorded_by_username") or before.get("uploaded_by_username")
+        if not creator or creator == user["username"]:
+            raise HTTPException(status_code=422, detail="Explain the reason for this edit")
+        cursor.execute("""SELECT 1 FROM monthly_reporting_changes
+            WHERE reporting_status_id = %s AND changed_by_username = %s LIMIT 1""",
+            (reporting_status_id, user["username"]))
+        if cursor.fetchone() is not None:
+            raise HTTPException(status_code=422, detail="Explain the reason for this edit")
     if len(reason) > 500:
         raise HTTPException(status_code=422, detail="Edit reason must be at most 500 characters")
     cursor.execute("""INSERT INTO monthly_reporting_changes
@@ -8998,11 +11356,11 @@ def save_reporting_status(item: MonthlyReportingStatus, user=Depends(require_dat
         under_maintenance_stations = network["under_maintenance_stations"]
         suspended_stations = network["suspended_stations"]
         expected_stations = operational_stations + under_maintenance_stations + suspended_stations
-        if item.reported_stations > expected_stations:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Reported stations cannot exceed the {expected_stations} expected stations",
-            )
+        cursor.execute("""SELECT station_code FROM stations
+            WHERE status IN ('Operational', 'Under maintenance', 'Suspended')""")
+        uploaded_items, _ = uploaded_reporting_counts(cursor, cursor.fetchall())
+        uploaded_by_month = {entry["report_month"]: entry["reported_stations"] for entry in uploaded_items}
+        reported_stations = uploaded_by_month.get(item.report_month, 0)
         target_month = month_start(item.report_month)
         before = reporting_snapshot(cursor, target_month)
         cursor.execute(
@@ -9019,12 +11377,11 @@ def save_reporting_status(item: MonthlyReportingStatus, user=Depends(require_dat
                 suspended_stations = VALUES(suspended_stations),
                 reported_stations = VALUES(reported_stations),
                 validated_reports = VALUES(validated_reports), notes = VALUES(notes),
-                recorded_by_user_id = VALUES(recorded_by_user_id),
-                recorded_by_username = VALUES(recorded_by_username), updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP
             """,
             (target_month, expected_stations,
              operational_stations, under_maintenance_stations, suspended_stations,
-             item.reported_stations,
+             reported_stations,
              0, item.notes.strip() if item.notes else None,
              user["user_id"], user["username"]),
         )
@@ -9032,7 +11389,7 @@ def save_reporting_status(item: MonthlyReportingStatus, user=Depends(require_dat
         record_reporting_change(cursor, target_month, "Updated" if before else "Created",
                                 before, after, user, after["reporting_status_id"])
         connection.commit()
-        return {"message": "Monthly reporting status saved"}
+        return {"message": "Monthly reporting status saved", "reported_stations": reported_stations}
     except Exception:
         if "connection" in locals() and connection.is_connected(): connection.rollback()
         raise
@@ -10364,6 +12721,18 @@ install_upload_routes(app)
 
 from .observation_analysis_api import install_analysis_routes
 install_analysis_routes(app)
+
+from .rainfall_reports import install_rainfall_report_routes
+install_rainfall_report_routes(app)
+
+from .return_forms import install_return_form_routes
+install_return_form_routes(app)
+
+from .public_stations import install_public_station_routes
+install_public_station_routes(app, sys.modules[__name__])
+
+from .missions import install_mission_routes
+install_mission_routes(app)
 
 
 @app.delete("/documents/{record_id}", status_code=204)

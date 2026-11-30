@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Stations | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Stations | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261022qr">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="css/location-map.css?v=20261013dots">
 </head>
@@ -13,7 +13,7 @@
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a href="index.html">Home</a>
@@ -96,6 +96,11 @@
                     </select>
                 </div>
 
+                <div class="field" id="modemSimField" hidden>
+                    <label for="modemSimNumber">Radio modem SIM number</label>
+                    <input type="tel" id="modemSimNumber" maxlength="50" autocomplete="off" inputmode="tel">
+                </div>
+
                 <div class="field">
                     <label for="status">Station status</label>
                     <select id="status" required>
@@ -141,6 +146,21 @@
                         <button type="button" id="uploadStations">Upload CSV</button>
                     </div>
                     <p id="importMessage" class="message span-2" aria-live="polite"></p>
+                </div>
+            </div>
+            <div class="import-tools">
+                <div class="section-heading">
+                    <div><p class="eyebrow">Bulk entry</p><h2>Import site contacts</h2></div>
+                    <button class="secondary-button" id="downloadSiteContactTemplate" type="button">CSV template</button>
+                </div>
+                <p class="field-help">Template columns: Station Name, Function, Volunteer Name, Volunteer Phone. Use a new row for each contact.</p>
+                <div class="form-grid">
+                    <div class="field span-2">
+                        <label for="siteContactCsvFile">Contact CSV or TSV file</label>
+                        <input type="file" id="siteContactCsvFile" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values">
+                    </div>
+                    <div class="form-actions span-2"><button type="button" id="uploadSiteContacts" disabled>Import contacts</button></div>
+                    <p id="siteContactImportMessage" class="message span-2" role="status" aria-live="polite"></p>
                 </div>
             </div>
         </section>
@@ -197,6 +217,14 @@
                             <option value="Closed">Closed</option>
                         </select>
                     </div>
+                    <div class="field filter-field">
+                        <label for="stationSiteFilter">Stations at site</label>
+                        <select id="stationSiteFilter">
+                            <option value="all">All stations</option>
+                            <option value="single">Single-station sites</option>
+                            <option value="shared">Shared sites</option>
+                        </select>
+                    </div>
                     <button class="secondary-button" id="refreshStations" type="button">Refresh</button>
                 </div>
             </div>
@@ -217,6 +245,7 @@
                 </div>
                 <button class="secondary-button" id="stationExportCsv" type="button">Export CSV</button>
                 <button class="secondary-button" id="stationExportPdf" type="button">Export PDF</button>
+                <button class="secondary-button" id="allStationQrCodes" type="button">QR labels</button>
             </div>
 
             <div class="table-wrap">
@@ -232,11 +261,13 @@
                             <th data-sort="district">District</th>
                             <th data-sort="sector">Sector</th>
                             <th data-sort="station_category">Station category</th>
+                            <th>Modem SIM</th>
                             <th data-sort="status">Station status</th>
                             <th data-sort="comment">Comment</th>
                             <th data-sort="action">Action</th>
                             <th data-sort="created_at">Registered at</th>
                             <th data-sort="recorded_by">Recorded by</th>
+                            <th>QR code</th>
                             <th class="it-only" hidden>Manage</th>
                         </tr>
                     </thead>
@@ -269,8 +300,9 @@
 
     <script src="js/config.js"></script>
     <script src="js/api.js?v=20261014dataupload"></script>
+    <script src="js/station-qr.js?v=20261022"></script>
     <script src="vendor/leaflet/leaflet.js"></script>
     <script src="js/location-map.js?v=20261013dots"></script>
-    <script src="js/stations.js?v=20261013filtered"></script>
+    <script src="js/stations.js?v=20261022qr"></script>
 </body>
 </html>

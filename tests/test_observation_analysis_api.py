@@ -87,6 +87,16 @@ class ObservationAnalysisApiTests(unittest.TestCase):
             self.query_row = self.originals[params[0]]
         elif "FROM data_upload_runs" in sql:
             self.query_rows = self.runs
+        elif "FROM monthly_category_data_counts" in sql:
+            self.query_rows = []
+        elif "FROM monthly_combined_data_counts" in sql:
+            self.query_rows = []
+        elif "FROM data_upload_config" in sql:
+            self.query_row = {"configuration": json.dumps({"parameters": [
+                {"element_id": "101", "name": "Air temperature"},
+                {"element_id": "1012", "name": "Air temperature"},
+                {"element_id": "5", "name": "Rainfall"},
+            ]})}
         else:
             raise AssertionError("Unexpected database query: " + sql)
 
@@ -124,6 +134,16 @@ class ObservationAnalysisApiTests(unittest.TestCase):
         self.assertEqual(registry_call.args[1], (9,))
         self.mysql.close.assert_called_once()
 
+    def test_station_summary_shows_uploaded_elements_and_rejects_unassigned_station(self):
+        response = self.client.get("/observation-analysis/station-summary/M")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total_readings"], 1)
+        self.assertEqual(response.json()["elements"], [dict(
+            element_id="101", readings=1, first_at="2026-01-01 08:00",
+            latest_at="2026-01-01 08:00", latest_value=20.0)])
+        private = self.client.get("/observation-analysis/station-summary/PRIVATE-M")
+        self.assertEqual(private.status_code, 404)
+
     def test_options_require_measurements_on_both_sides_for_element_choices(self):
         self.index_rows(2, "M,105,Humidity,2026-01-01 08:00,50\n")
         data = self.client.get("/observation-analysis/options").json()
@@ -149,6 +169,79 @@ class ObservationAnalysisApiTests(unittest.TestCase):
     def test_unassigned_station_rejected_even_when_it_exists_in_index(self):
         response = self.monitoring(station_code="A|PRIVATE-A")
         self.assertEqual(response.status_code, 422, response.text)
+
+    def test_uploaded_data_counts_respect_assignments_and_filters(self):
+        response = self.client.get("/observation-analysis/data-counts", params={"month_from": "2026-01", "month_to": "2026-10"})
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = response.json()["items"]
+        self.assertEqual(sum(row["record_count"] for row in rows), 3)
+        self.assertEqual({row["station_category"] for row in rows},
+                         {"Principal Station", "Automatic Weather station", "Rainfall Station"})
+        self.assertEqual(self.client.get("/observation-analysis/data-counts", params={
+            "station_categories": "Rainfall Station", "month_from": "2026-10", "month_to": "2026-10"}).json()["summary"]["records"], 1)
+        self.assertEqual(self.client.get("/observation-analysis/data-counts", params={
+            "station_categories": "Principal Station|Automatic Weather station", "month_from": "2026-01", "month_to": "2026-01"}).json()["summary"]["records"], 2)
+        self.assertEqual(self.client.get("/observation-analysis/data-counts", params={
+            "month_from": "2026-13"}).status_code, 422)
+
+    def test_manual_counts_fill_historical_gaps_without_overriding_uploads(self):
+        uploaded = [
+            dict(record_month="2026-10", station_category="Principal Station",
+                 station_categories=["Principal Station"], record_count=12, entry_type="uploaded"),
+        ]
+        manual = [
+            dict(record_month="2026-09", station_category="Principal Station",
+                 station_categories=["Principal Station"], record_count=7, entry_type="manual"),
+            dict(record_month="2026-10", station_category="Principal Station",
+                 station_categories=["Principal Station"], record_count=99, entry_type="manual"),
+        ]
+        rows, warnings = api.merge_uploaded_and_manual_counts(uploaded, manual)
+        self.assertEqual(warnings, [])
+        self.assertEqual(
+            {(row["record_month"], row["entry_type"]): row["record_count"] for row in rows},
+            {("2026-09", "manual"): 7, ("2026-10", "uploaded"): 12},
+        )
+
+    def test_extremes_return_every_available_element_for_each_authorised_station(self):
+        self.index_rows(2, "M,101,Temperature,2026-01-01 09:00,18\n"
+                           "A,101,Temperature,2026-01-01 10:00,17\n"
+                           "A,1012,Temperature,2026-01-01 09:00,25\n"
+                           "OTHER,5,Rain,2026-10-02 08:00,0\n")
+        response = self.client.get("/observation-analysis/extremes", params={"start": "2026-01-01", "end": "2026-01-01"})
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = response.json()["items"]
+        self.assertEqual({(row["station_code"], row["element_id"], row["minimum"], row["maximum"])
+                          for row in rows}, {("M", "101", 18, 20), ("A", "101", 17, 17), ("A", "1012", 21, 25)})
+        self.assertEqual({row["element_name"] for row in rows}, {"Air temperature"})
+        overall = {row["element_id"]: row for row in response.json()["overall_extremes"]}
+        self.assertEqual(overall["101"]["minimum"], 17)
+        self.assertEqual(overall["101"]["minimum_station_code"], "A")
+        self.assertEqual(overall["101"]["maximum"], 20)
+        self.assertEqual(overall["101"]["maximum_station_code"], "M")
+        self.assertEqual(overall["1012"]["maximum"], 25)
+        self.assertEqual(overall["1012"]["maximum_station_code"], "A")
+        filtered = self.client.get("/observation-analysis/extremes", params={"element_id": "5"})
+        self.assertEqual([(row["station_code"], row["element_id"]) for row in filtered.json()["items"]], [("OTHER", "5")])
+
+    def test_rainfall_records_scope_latest_zero_accumulation_and_csv(self):
+        self.index_rows(2, "OTHER,5,Rain,2026-10-02 08:00,0\n"
+                        "A,1107,Rain,2026-10-01 07:50,9\n"
+                        "A,1107,Rain,2026-10-01 08:00,2\n"
+                        "A,1107,Rain,2026-10-02 07:50,3\n")
+        latest = self.client.get("/observation-analysis/rainfall-records", params={"station_code": "OTHER"})
+        self.assertEqual(latest.status_code, 200, latest.text)
+        self.assertEqual([(r["station_code"], r["value"]) for r in latest.json()["rows"]], [("OTHER", 0)])
+        self.assertEqual(self.client.get("/observation-analysis/rainfall-records",
+                                         params={"station_code": "PRIVATE-M"}).status_code, 422)
+        params = dict(station_code="A", mode="accumulation", start="2026-10-01", end="2026-10-01")
+        total = self.client.get("/observation-analysis/rainfall-records", params=params)
+        self.assertEqual(total.status_code, 200, total.text)
+        self.assertEqual([(r["value"], r["count"]) for r in total.json()["rows"]], [(5, 2)])
+        rows = self.csv_rows(self.client.get("/observation-analysis/rainfall-records", params={**params, "format": "csv"}))
+        self.assertIn(["rows"], rows)
+        self.assertIn("5.0", rows[rows.index(["rows"]) + 2])
+        self.assertEqual(self.client.get("/observation-analysis/rainfall-records",
+                                         params={"mode": "accumulation", "start": "2026-10-01"}).status_code, 422)
 
     def test_no_assignments_return_no_observation_data(self):
         self.assigned_codes.clear()

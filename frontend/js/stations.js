@@ -2,6 +2,14 @@ let stationRecords = [];
 let stationCategories = [];
 const stationCollection = createCollectionState("station_name");
 
+function updateModemSimField() {
+    const category = document.getElementById("stationCategory").value;
+    const enabled = category === "Automatic Weather station" || category === "Automatic Rain Gauge";
+    document.getElementById("modemSimField").hidden = !enabled;
+    document.getElementById("modemSimNumber").disabled = !enabled;
+    if (!enabled) document.getElementById("modemSimNumber").value = "";
+}
+
 
 async function loadStationCategories(previousName = "", updatedName = "") {
     const response = await apiFetch("/station-categories");
@@ -19,6 +27,7 @@ async function loadStationCategories(previousName = "", updatedName = "") {
         filter.append(new Option(category.name, category.name));
     });
     editor.value = selectedEditor;
+    updateModemSimField();
     filter.value = selectedFilter;
     const rows = document.getElementById("stationCategoryRows");
     rows.replaceChildren();
@@ -78,6 +87,7 @@ function resetStationForm() {
     document.getElementById("stationEditId").value = "";
     document.getElementById("stationSubmit").textContent = "Add station";
     document.getElementById("cancelStationEdit").hidden = true;
+    updateModemSimField();
 }
 
 
@@ -95,6 +105,8 @@ function editStation(stationId) {
     document.getElementById("district").value = station.district || "";
     document.getElementById("sector").value = station.sector || "";
     document.getElementById("stationCategory").value = station.station_category || "";
+    updateModemSimField();
+    document.getElementById("modemSimNumber").value = station.modem_sim_number || "";
     document.getElementById("status").value = station.status;
     document.getElementById("stationComment").value = station.comment || "";
     document.getElementById("stationAction").value = station.action || "";
@@ -139,7 +151,7 @@ function appendStationActions(row, station) {
 async function loadStations() {
     const table = document.getElementById("stationTable");
     locationMap.setLoading(table);
-    const columnCount = isITUser() ? 15 : 14;
+    const columnCount = isITUser() ? 17 : 16;
     showTableMessage(table, columnCount, "Loading stations...");
 
     try {
@@ -148,6 +160,7 @@ async function loadStations() {
             date_from: document.getElementById("stationDateFrom").value,
             date_to: document.getElementById("stationDateTo").value,
             station_category: document.getElementById("stationCategoryFilter").value,
+            site_occupancy: document.getElementById("stationSiteFilter").value,
             status: document.getElementById("stationStatusFilter").value
         });
         const response = await apiFetch(`/stations?${parameters}`);
@@ -174,6 +187,12 @@ async function loadStations() {
             const row = document.createElement("tr");
             appendCell(row, station.station_code);
             const name = appendCell(row, station.station_name);
+            name.replaceChildren();
+            const profileLink = document.createElement("a");
+            profileLink.href = `station-profile.html?station_id=${encodeURIComponent(station.station_id)}`;
+            profileLink.textContent = station.station_name;
+            profileLink.title = `Open ${station.station_name} profile`;
+            name.append(profileLink);
             locationMap.appendButton(name, station);
             appendCell(row, station.latitude);
             appendCell(row, station.longitude);
@@ -182,6 +201,7 @@ async function loadStations() {
             appendCell(row, station.district);
             appendCell(row, station.sector);
             appendCell(row, station.station_category || "Not classified");
+            appendCell(row, station.modem_sim_number || "-");
             appendCell(row, station.status);
             appendCell(row, station.comment);
             appendCell(row, station.action);
@@ -192,6 +212,15 @@ async function loadStations() {
                     : "-"
             );
             appendCell(row, station.recorded_by || "Legacy record");
+            const qrCell = document.createElement("td");
+            const qrButton = document.createElement("button");
+            qrButton.type = "button";
+            qrButton.className = "secondary-button compact-button";
+            qrButton.textContent = "QR";
+            qrButton.setAttribute("aria-label", `QR code for ${station.station_name}`);
+            qrButton.addEventListener("click", () => openStationQrDialog(station));
+            qrCell.append(qrButton);
+            row.append(qrCell);
             if (isITUser()) appendStationActions(row, station);
             table.appendChild(row);
         });
@@ -213,6 +242,7 @@ function downloadStationTemplate() {
         "district",
         "sector",
         "station_category",
+        "modem_sim_number",
         "station_status",
         "comment",
         "action"
@@ -227,6 +257,7 @@ function downloadStationTemplate() {
         "Nyarugenge",
         "Nyarugenge",
         stationCategories[0]?.name || "",
+        "",
         "Operational",
         "Primary station",
         "Corrective maintenance by next quarter"
@@ -291,6 +322,84 @@ async function uploadStations() {
 }
 
 
+let checkedSiteContactFile = null;
+let siteContactPreview = null;
+
+function downloadSiteContactTemplate() {
+    const content = "Station Name,Function,Volunteer Name,Volunteer Phone\r\n";
+    const url = URL.createObjectURL(new Blob([content], {type: "text/csv;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "site_contacts_template.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+
+async function previewSiteContacts() {
+    const file = document.getElementById("siteContactCsvFile").files[0];
+    const message = document.getElementById("siteContactImportMessage");
+    const upload = document.getElementById("uploadSiteContacts");
+    checkedSiteContactFile = null;
+    siteContactPreview = null;
+    upload.disabled = true;
+    if (!file) {
+        setMessage(message, "");
+        return;
+    }
+    setMessage(message, "Checking contact file...");
+    try {
+        const response = await apiFetch("/site-contacts/import?mode=preview", {
+            method: "POST", body: file
+        });
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to check contact file"));
+        const preview = await response.json();
+        if (document.getElementById("siteContactCsvFile").files[0] !== file) return;
+        if (preview.unknown_stations.length) {
+            setMessage(message, `Unknown station names: ${preview.unknown_stations.join(", ")}.`, "error");
+            return;
+        }
+        if (preview.ambiguous_stations.length) {
+            setMessage(message, `Ambiguous station names: ${preview.ambiguous_stations.join(", ")}.`, "error");
+            return;
+        }
+        checkedSiteContactFile = file;
+        siteContactPreview = preview;
+        upload.disabled = false;
+        setMessage(message, `${preview.contacts} contact${preview.contacts === 1 ? "" : "s"} across ${preview.stations} station${preview.stations === 1 ? "" : "s"} and ${preview.sites} site${preview.sites === 1 ? "" : "s"}; ${preview.new_contacts} new.`);
+    } catch (error) {
+        if (document.getElementById("siteContactCsvFile").files[0] === file) {
+            setMessage(message, error.message, "error");
+        }
+    }
+}
+
+
+async function uploadSiteContacts() {
+    const file = document.getElementById("siteContactCsvFile").files[0];
+    const message = document.getElementById("siteContactImportMessage");
+    const upload = document.getElementById("uploadSiteContacts");
+    if (!file || file !== checkedSiteContactFile || !siteContactPreview) return;
+    if (!window.confirm(`Add ${siteContactPreview.new_contacts} new contact${siteContactPreview.new_contacts === 1 ? "" : "s"} at ${siteContactPreview.sites} site${siteContactPreview.sites === 1 ? "" : "s"}? Existing contacts will remain unchanged.`)) return;
+    upload.disabled = true;
+    setMessage(message, "Importing contacts...");
+    try {
+        const response = await apiFetch("/site-contacts/import?mode=upsert", {
+            method: "POST", body: file, requiresEditReason: true
+        });
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to import contacts"));
+        const result = await response.json();
+        document.getElementById("siteContactCsvFile").value = "";
+        checkedSiteContactFile = null;
+        siteContactPreview = null;
+        setMessage(message, `${result.new_contacts} contact${result.new_contacts === 1 ? "" : "s"} added at ${result.sites} site${result.sites === 1 ? "" : "s"}; ${result.already_present} already present.`, "success");
+    } catch (error) {
+        setMessage(message, error.message, "error");
+        upload.disabled = false;
+    }
+}
+
+
 document.addEventListener("DOMContentLoaded", async () => {
     initializeShell();
     if (!await requireSession()) return;
@@ -332,6 +441,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch (_error) { /* A list error is shown by loadStations. */ }
 
     const form = document.getElementById("stationForm");
+    document.getElementById("stationCategory").addEventListener("change", updateModemSimField);
+    updateModemSimField();
     const message = document.getElementById("formMessage");
 
     form.addEventListener("submit", async (event) => {
@@ -348,6 +459,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             district: document.getElementById("district").value.trim(),
             sector: document.getElementById("sector").value.trim(),
             station_category: document.getElementById("stationCategory").value,
+            modem_sim_number: document.getElementById("modemSimNumber").disabled ? null :
+                document.getElementById("modemSimNumber").value.trim() || null,
             status: document.getElementById("status").value,
             comment: document.getElementById("stationComment").value.trim() || null,
             action: document.getElementById("stationAction").value.trim() || null
@@ -383,6 +496,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         stationCollection.page = 1;
         loadStations();
     });
+    document.getElementById("stationSiteFilter").addEventListener("change", () => {
+        stationCollection.page = 1;
+        loadStations();
+    });
     document.getElementById("stationDateFrom").addEventListener("change", () => {
         stationCollection.page = 1;
         loadStations();
@@ -405,6 +522,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             date_from: document.getElementById("stationDateFrom").value,
             date_to: document.getElementById("stationDateTo").value,
             station_category: document.getElementById("stationCategoryFilter").value,
+            site_occupancy: document.getElementById("stationSiteFilter").value,
             status: document.getElementById("stationStatusFilter").value
         })
     });
@@ -413,5 +531,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         downloadStationTemplate
     );
     document.getElementById("uploadStations").addEventListener("click", uploadStations);
+    document.getElementById("downloadSiteContactTemplate").addEventListener("click", downloadSiteContactTemplate);
+    document.getElementById("siteContactCsvFile").addEventListener("change", previewSiteContacts);
+    document.getElementById("uploadSiteContacts").addEventListener("click", uploadSiteContacts);
+    document.getElementById("allStationQrCodes").addEventListener("click", () => openStationQrDialog());
     loadStations();
 });

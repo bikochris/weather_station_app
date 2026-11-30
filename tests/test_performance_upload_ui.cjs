@@ -27,9 +27,14 @@ async function run() {
     try {
         browser = await chromium.launch({channel: "chrome", headless: true});
         const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
-        const errors = [], writes = [], filters = [], downloads = [], downloadQueries = [];
-        let role = "Admin", uploadError = false, conflict = false, uploaded = false, configGets = 0, networkFailure = false, qcSupported = true, legacyName = false, zeroReadings = false;
-        const stations = [{station_id: 1, station_code: "TEST1", station_name: "Central station", district: "North"}, {station_id: 2, station_code: "TEST2", station_name: "Riverside station", district: "South"}];
+        const setMeasure = async value => page.evaluate(next => {
+            const select = document.getElementById("percentageMeasure");
+            select.value = next;
+            select.dispatchEvent(new Event("change", {bubbles: true}));
+        }, value);
+        const errors = [], writes = [], previews = [], filters = [], downloads = [], downloadQueries = [];
+        let role = "Admin", uploadError = false, previewBlocked = false, conflict = false, uploaded = false, configGets = 0, networkFailure = false, qcSupported = true, legacyName = false, zeroReadings = false;
+        const stations = [{station_id: 1, station_code: "TEST1", station_name: "Central station", district: "North", station_category: "Principal Station", status: "Operational"}, {station_id: 2, station_code: "TEST2", station_name: "Riverside station", district: "South", station_category: "Rainfall Station", status: "Suspended"}];
         let config = {version: 4, catalog_schema_version: 6, parameters: [
             {element_id: "TEMP", name: "Temperature", cadence: "daily", hours: [], enabled: true, station_codes: [], zero_parent: null, schedule_mode: "times", times: ["08:00"]},
             {element_id: "CLOUD", name: "Cloud amount", cadence: "hourly", hours: [0, 6, 12, 18], enabled: true, station_codes: ["TEST1"], zero_parent: "TEMP", schedule_mode: "interval", interval_minutes: 10}
@@ -41,7 +46,7 @@ async function run() {
             if (pathname.startsWith("/app/")) return route.continue();
             if (pathname === "/auth/me") return route.fulfill({json: {user_id: 1, full_name: "Test user", department: role, must_change_password: false}});
             if (pathname === "/stations") return route.fulfill({json: stations});
-            if (pathname === "/performance-upload/filter-options") return route.fulfill({json:{report_filter_schema_version:1,station_categories:["Principal Station","Rainfall Station"],station_statuses:["Operational","Under maintenance","Suspended","Closed"],elements:[{element_id:"TEMP",element_name:"Temperature"},{element_id:"CLOUD",element_name:"Cloud amount"}]}});
+            if (pathname === "/performance-upload/filter-options") return route.fulfill({json:{report_filter_schema_version:1,station_categories:["Principal Station","Rainfall Station"],station_statuses:["Operational","Under maintenance","Suspended","Closed"],elements:[{element_id:"TEMP",element_name:"Temperature",station_codes:["TEST1","TEST2"]},{element_id:"CLOUD",element_name:"Cloud amount",station_codes:["TEST1"]},{element_id:"GAUGE",element_name:"Rain gauge",station_codes:["TEST2"]}]}});
             if (pathname === "/performance-upload/config") {
                 if (request.method() === "GET") { configGets++; return route.fulfill({json: {...config, observation_qc_schema_version: qcSupported ? 1 : undefined}}); }
                 writes.push({body: request.postDataJSON(), reason: decodeURIComponent(request.headers()["x-edit-reason"])});
@@ -69,6 +74,15 @@ async function run() {
                     {run_id: 7, filename: "observations.csv", created_by_username: "tester", created_at: "2026-10-14", row_count: 10, invalid_rows: 1, duplicate_rows: 2, periods: ["2026-07", "2026-10"], warnings: ["One invalid date"], conflicts: [{message: "Existing observation"}], published: 0}
                 ] : []}});
             }
+            if (pathname === "/performance-upload/preview") {
+                if (networkFailure) { await new Promise(resolve => setTimeout(resolve, 500)); return route.abort("connectionreset"); }
+                previews.push({filename: url.searchParams.get("filename"), body: request.postDataBuffer()});
+                if (uploadError) return route.fulfill({status: 422, json: {detail: "Row 2: malformed date_time '2026-99-40'. Use a valid ISO date."}});
+                return route.fulfill({json: {filename: url.searchParams.get("filename"), row_count: 10, invalid_rows: 1, duplicate_rows: 2,
+                    periods: ["2026-07", "2026-10"], stations: [{station_code: "TEST1", station_name: "Central station", recognized: true}],
+                    elements: [{element_id: previewBlocked ? "UNKNOWN" : "TEMP", element_name: previewBlocked ? null : "Temperature", recognized: !previewBlocked}],
+                    warnings: previewBlocked ? ["Some element IDs are not in the instrument catalog."] : ["One invalid date"], can_confirm: true}});
+            }
             if (pathname === "/performance-upload/analyze") {
                 if (networkFailure) { await new Promise(resolve => setTimeout(resolve, 500)); return route.abort("connectionreset"); }
                 writes.push({filename: url.searchParams.get("filename"), query: Object.fromEntries(url.searchParams), body: request.postDataBuffer(), contentType: request.headers()["content-type"]});
@@ -89,6 +103,30 @@ async function run() {
         assert.equal(await page.locator("#uploadReports").evaluate(n => n.closest("details.page-section-panel").open), false);
         assert.equal(await page.locator("#uploadStationChart").isVisible(), true);
         const reveal = id => page.evaluate(id => revealPagePanel(document.getElementById(id)), id);
+        await reveal("resultFilters");
+        const filterValues = id => page.locator(`#${id}`).evaluate(select => [...select.options].map(option => option.value).filter(Boolean));
+        await page.evaluate(() => { const select = document.getElementById("uploadDistrictFilter"); select.value = "South"; select.dispatchEvent(new Event("change", {bubbles: true})); });
+        assert.deepEqual(await filterValues("uploadCategoryFilter"), ["Rainfall Station"]);
+        assert.deepEqual(await filterValues("uploadStatusFilter"), ["Suspended"]);
+        assert.deepEqual(await filterValues("uploadStationFilter"), ["TEST2"]);
+        assert.deepEqual(await filterValues("uploadElementFilter"), ["TEMP", "GAUGE"]);
+        await page.evaluate(() => {
+            for (const [id, value] of [["uploadCategoryFilter", "Rainfall Station"], ["uploadStationFilter", "TEST2"], ["uploadElementFilter", "GAUGE"]]) {
+                const select = document.getElementById(id); select.value = value; select.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+            const district = document.getElementById("uploadDistrictFilter"); district.value = "North"; district.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+        assert.equal(await page.locator("#uploadCategoryFilter").evaluate(select => select.value), "");
+        assert.equal(await page.locator("#uploadStationFilter").evaluate(select => select.value), "");
+        assert.equal(await page.locator("#uploadElementFilter").evaluate(select => select.value), "");
+        assert.deepEqual(await filterValues("uploadElementFilter"), ["TEMP", "CLOUD"]);
+        await page.locator(".observation-saved-views input").fill("North stations");
+        await page.getByRole("button", {name: "Save view"}).click();
+        await page.click("#resetFilters");
+        await page.locator(".observation-saved-views select").selectOption("North stations");
+        assert.equal(await page.locator("#uploadDistrictFilter").evaluate(select => select.value), "North");
+        assert.deepEqual(await filterValues("uploadElementFilter"), ["TEMP", "CLOUD"]);
+        await page.click("#resetFilters");
         await reveal("uploadInput");
         let download = page.waitForEvent("download"); await page.click("#csvTemplate");
         const template = await download; assert.equal(template.suggestedFilename(), "observation-template.csv");
@@ -112,8 +150,17 @@ async function run() {
         assert.equal(await page.locator("#analyzeFile").isEnabled(), true);
         assert.equal(await page.evaluate(() => { const event = new Event("beforeunload", {cancelable:true}); window.dispatchEvent(event); return event.defaultPrevented; }), false);
         networkFailure = false;
+        previewBlocked = true;
+        await page.setInputFiles("#observationFile", {name: "unrecognized.csv", mimeType: "text/csv", buffer: csv});
+        await page.click("#analyzeFile"); await page.locator("#uploadPreview").waitFor({state: "visible"});
+        assert.equal(await page.locator("#confirmUpload").isEnabled(), true);
+        assert.match(await page.locator("#uploadPreviewElements").innerText(), /UNKNOWN - Not recognized/);
+        previewBlocked = false;
         await page.setInputFiles("#observationFile", {name: "observations.csv", mimeType: "text/csv", buffer: csv});
-        await page.click("#analyzeFile"); await page.waitForFunction(() => document.getElementById("uploadAverage").textContent === "75%");
+        await page.click("#analyzeFile"); await page.locator("#uploadPreview").waitFor({state: "visible"});
+        assert.match(await page.locator("#uploadPreview").innerText(), /Central station.*Temperature/s);
+        assert.equal(writes.length, 0);
+        await page.click("#confirmUpload"); await page.waitForFunction(() => document.getElementById("uploadAverage").textContent === "75%");
         assert.equal(writes[0].body.equals(csv), true); assert.equal(writes[0].query.publish, undefined); assert.equal(writes[0].contentType, "application/octet-stream");
         assert.match(await page.locator("#uploadMessage").innerText(), /1 invalid rows; 2 duplicates/);
         assert.equal(await page.locator("#uploadWarnings").innerText(), "One invalid date");
@@ -124,10 +171,60 @@ async function run() {
         const firstBar = page.locator('#uploadStationChart .horizontal-bar-row').first();
         assert.equal(await firstBar.locator('.upload-percentage-row').count(), 4);
         assert.match(await firstBar.innerText(), /Available.*90%.*Passed.*88.89%.*None.*2.22%.*Failed.*8.89%/s);
+        assert.equal(await page.locator('.upload-percentage-axis').count(), 0);
+        assert.match(await firstBar.innerText(), /TEST1 - Central station/);
+        await page.selectOption('#stationSort', 'failed_desc');
+        assert.match(await page.locator('#uploadStationChart .horizontal-bar-row').first().innerText(), /TEST2 - Riverside station/);
+        await page.selectOption('#stationSort', 'name_asc');
+        assert.match(await page.locator('#uploadStationChart .horizontal-bar-row').first().innerText(), /TEST1 - Central station/);
+        await page.selectOption('#stationSort', 'available_desc');
+        assert.equal(await page.locator('#uploadPeriodChart .horizontal-bar-row').count(), 3);
+        assert.match(await page.locator('#uploadPeriodChart .upload-period-total').innerText(), /Total: 2026-07 to 2026-10.*Available.*75%.*Passed.*80%.*None.*8%.*Failed.*12%/s);
+        await page.fill('#uploadTo', '2026-12');
+        await page.locator('#resultFilters button[type="submit"]').click();
+        await page.waitForFunction(() => document.querySelector('#uploadPeriodChart .upload-period-total')?.textContent.includes('Total: 2026-07 to 2026-12'));
+        await page.click('#resetFilters');
+        await page.waitForFunction(() => document.querySelector('#uploadPeriodChart .upload-period-total')?.textContent.includes('Total: 2026-07 to 2026-10'));
+        await page.selectOption('#periodSort', 'time_desc');
+        assert.match(await page.locator('#uploadPeriodChart .horizontal-bar-row').first().innerText(), /2026-10/);
+        assert.match(await page.locator('#uploadPeriodChart .horizontal-bar-row').last().innerText(), /Total: 2026-07 to 2026-10/);
+        await page.selectOption('#periodSort', 'time_asc');
         const groupedWidths = await firstBar.locator('.upload-percentage-fill').evaluateAll(segments => segments.map(segment => parseFloat(segment.style.width)));
         assert.ok(Math.abs(groupedWidths[2] - 2.222222) < 0.001);
         assert.equal(groupedWidths[0], 90);
         assert.match(await firstBar.locator('.upload-percentage-row').first().getAttribute('aria-label'), /expected readings/);
+        assert.equal(await page.locator('#percentageMeasure').inputValue(), 'all');
+        await page.locator('#percentageMeasure + .multi-filter summary').click();
+        await page.locator('#percentageMeasure + .multi-filter input[value="available"]').check();
+        await page.locator('#percentageMeasure + .multi-filter input[value="passed"]').check();
+        assert.deepEqual(await firstBar.locator('.upload-percentage-name').allTextContents(), ['Available', 'Passed']);
+        assert.equal(await page.locator('#percentageMeasure').evaluate(select => select.value), 'available|passed');
+        await page.locator('#percentageMeasure + .multi-filter .multi-filter-clear').click();
+        assert.equal(await page.locator('#percentageMeasure').evaluate(select => select.value), 'all');
+        await page.locator('#percentageMeasure + .multi-filter summary').click();
+        for (const [measure, label, score] of [['available', 'Available', '90%'], ['passed', 'Passed', '88.89%'], ['none', 'None', '2.22%'], ['failed', 'Failed', '8.89%']]) {
+            await setMeasure(measure);
+            assert.deepEqual(await firstBar.locator('.upload-percentage-name').allTextContents(), [label]);
+            assert.deepEqual(await firstBar.locator('.upload-percentage-value').allTextContents(), [score]);
+            const colors = await page.locator('#uploadStationChart .upload-percentage-fill').evaluateAll(fills => fills.map(fill => fill.style.backgroundColor));
+            assert.notEqual(colors[0], colors[1], `${measure} values use different shades`);
+            assert.ok(colors.includes({available: 'rgb(242, 199, 68)', passed: 'rgb(101, 155, 56)',
+                none: 'rgb(156, 163, 175)', failed: 'rgb(220, 38, 38)'}[measure]), `${measure} highest value keeps its standard color`);
+            if (measure === 'available') {
+                await page.locator('#uploadStationChart').screenshot({path: path.join(os.tmpdir(), 'performance-available-rank-colors.png')});
+                await page.selectOption('#stationSort', 'name_desc');
+                const reversedColors = await page.locator('#uploadStationChart .upload-percentage-fill').evaluateAll(fills => fills.map(fill => fill.style.backgroundColor));
+                assert.deepEqual(reversedColors, [...colors].reverse());
+                await page.selectOption('#stationSort', 'available_desc');
+            }
+            assert.equal(await page.locator('#uploadPeriodChart .horizontal-bar-row').first().locator('.upload-percentage-row').count(), 1);
+            assert.equal(await page.locator('#availablePercentageBasis').isVisible(), measure === 'available');
+            assert.equal(await page.locator('#qcPercentageBasis').isVisible(), measure !== 'available');
+        }
+        await page.selectOption('#percentageView', 'stacked');
+        assert.deepEqual(await firstBar.locator('.upload-percentage-name').allTextContents(), ['Failed']);
+        await setMeasure('all');
+        await page.selectOption('#percentageView', 'grouped');
         zeroReadings = true;
         await reveal('resultFilters');
         await page.locator('#resultFilters button[type="submit"]').click();
@@ -144,7 +241,9 @@ async function run() {
         assert.equal(await firstBar.locator('.upload-qc-track').count(), 1);
         await reveal("chartPeriod");
         await page.selectOption("#chartPeriod", "quarter"); assert.match(await page.locator("#uploadPeriodChart").innerText(), /FY 2026\/2027 Q1.*90%.*Q2.*60%/s);
+        assert.equal(await page.locator('#uploadPeriodChart .upload-period-total .upload-qc-total').innerText(), 'Available 75%');
         await page.selectOption("#chartPeriod", "year"); assert.match(await page.locator("#uploadPeriodChart").innerText(), /75%/);
+        assert.equal(await page.locator('#uploadPeriodChart .horizontal-bar-row').count(), 2);
         assert.match(await page.locator('#uploadPeriodChart').innerText(), /Available 75%.*Passed 80%.*None 8%.*Failed 12%/s);
         legacyName = true;
         await page.locator('#resultFilters button[type="submit"]').click();
@@ -172,7 +271,7 @@ async function run() {
         await page.waitForFunction(() => document.getElementById("uploadAverage").textContent === "40%");
         assert.equal(filters.at(-1).element_id, "2");
         assert.match(await page.locator("#resultScoreScope").innerText(), /2 - Daily Maximum Temperature/);
-        assert.equal(await page.locator("#uploadAverageLabel").textContent(), "Selected element score");
+        assert.equal(await page.locator("#uploadAverageLabel").textContent(), "Selected element availability (% of expected)");
         assert.match(await page.locator("#uploadStationChart").innerText(), /40%/);
         assert.match(await page.locator("#uploadPeriodChart").innerText(), /40%/);
         assert.match(await page.locator("#uploadResultRows tr td").nth(12).innerText(), /Available 40%/);
@@ -209,7 +308,7 @@ async function run() {
         config.observation_upload_max_bytes = 2 * 1024 ** 3;
         await page.setInputFiles("#observationFile", {name:"over-one-gb.csv",mimeType:"text/csv",buffer:csv});
         await page.evaluate(() => Object.defineProperty(document.getElementById("observationFile").files[0], "size", {value: 1100286051}));
-        await page.click("#analyzeFile");
+        await page.click("#analyzeFile"); await page.locator("#uploadPreview").waitFor({state: "visible"}); await page.click("#confirmUpload");
         await page.waitForFunction(() => document.getElementById("uploadMessage").textContent.includes("Run 7:"));
         assert.equal(writes.at(-1).filename, "over-one-gb.csv");
         await reveal("uploadConfiguration");
@@ -227,6 +326,7 @@ async function run() {
         await page.locator("#parameterEditors .upload-parameter").nth(1).locator(".upload-hours summary").click();
         await page.locator("#parameterEditors .upload-parameter").nth(1).getByLabel("Default hours: 03:00", {exact: true}).check();
         await page.getByRole("button", {name: "Add parameter", exact: true}).click();
+        assert.equal(await page.locator("#parameterEditors .upload-parameter").nth(1).locator(".upload-hours").evaluate(element => element.open), false);
         const extra = page.locator("#parameterEditors .upload-parameter").last();
         await extra.getByLabel("Cadence", {exact: true}).selectOption("hourly");
         await page.locator("#parameterEditors .upload-parameter").last().getByRole("button", {name: "Remove parameter", exact: true}).click();
@@ -249,10 +349,19 @@ async function run() {
         uploadError = true; await reveal("uploadInput"); await page.setInputFiles("#observationFile", {name: "bad-date.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("mock xlsx")});
         await page.click("#analyzeFile"); await page.waitForFunction(() => document.getElementById("uploadMessage").textContent.includes("malformed date_time"));
         assert.equal(await page.locator("#analyzeFile").isEnabled(), true);
-        assert.equal(writes.at(-1).filename, "bad-date.xlsx"); assert.equal(writes.at(-1).body.toString(), "mock xlsx");
+        assert.equal(previews.at(-1).filename, "bad-date.xlsx"); assert.equal(previews.at(-1).body.toString(), "mock xlsx");
         await page.selectOption("#configStation", "TEST1");
         for (const width of [1440, 768, 390, 320]) {
             await page.setViewportSize({width, height: 1000});
+            await setMeasure('passed');
+            for (const view of ['grouped', 'columns', 'dots', 'rings', 'heatmap', 'numbers', 'stacked']) {
+                await page.selectOption('#percentageView', view);
+                const metrics = page.locator('#uploadStationChart .horizontal-bar-row').first().locator('.upload-percentage-row');
+                assert.equal(await metrics.count(), 1);
+                assert.equal(await metrics.first().getAttribute('data-status'), 'passed');
+                assert.equal(await metrics.first().evaluate(row => row.scrollWidth > row.clientWidth + 1), false, `${view} single measure fits at ${width}px`);
+            }
+            await setMeasure('all');
             for (const view of ['grouped', 'columns', 'dots', 'rings', 'heatmap', 'numbers', 'stacked']) {
                 await page.selectOption('#percentageView', view);
                 const chart = page.locator('#uploadStationChart');

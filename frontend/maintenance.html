@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Maintenance | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Maintenance | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261118qcrecommendationend">
 </head>
 <body>
     <header class="app-header">
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a href="index.html">Home</a>
@@ -52,6 +52,20 @@
             <p class="muted">Q1 Jul-Sep · Q2 Oct-Dec · Q3 Jan-Mar · Q4 Apr-Jun. Quarterly target applies to each quarter; yearly target applies to the whole fiscal year.</p>
             <div class="table-wrap"><table><thead><tr><th>Station category</th><th>Fiscal year</th><th>Frequency</th><th>Required visits</th><th>Actions</th></tr></thead><tbody id="frequencyRows"></tbody></table></div>
         </section>
+        <section id="maintenanceTeamManager" hidden>
+            <div class="section-heading"><div><p class="eyebrow">Team planning</p><h2>Maintenance teams</h2><p class="muted">Schedule a team across one or more districts and a period. Only teams that match the selected station and maintenance date can be used for a maintenance record.</p></div></div>
+            <form id="maintenanceTeamForm" class="form-grid">
+                <input type="hidden" id="maintenanceTeamEditId">
+                <div class="field"><label for="maintenanceTeamName">Team name</label><input id="maintenanceTeamName" maxlength="150" placeholder="e.g. Northern maintenance team" required></div>
+                <div class="field"><label for="maintenanceTeamPeriodStart">Maintenance period start</label><input id="maintenanceTeamPeriodStart" type="date" required></div>
+                <div class="field"><label for="maintenanceTeamPeriodEnd">Maintenance period end</label><input id="maintenanceTeamPeriodEnd" type="date" required></div>
+                <fieldset class="span-2"><legend>Districts covered</legend><p class="field-help">Search, then choose one or more districts. Selected districts stay visible horizontally.</p><input id="maintenanceTeamDistrictSearch" type="search" placeholder="Search districts"><div id="maintenanceTeamDistricts" class="team-district-options"></div></fieldset>
+                <fieldset class="span-2"><legend>Team members</legend><p class="field-help">Choose every active platform user travelling with this team.</p><div id="maintenanceTeamMembers" class="team-member-options"></div></fieldset>
+                <div class="form-actions span-2"><button type="submit" id="maintenanceTeamSubmit">Save team</button><button class="secondary-button" id="cancelMaintenanceTeamEdit" type="button" hidden>Cancel</button></div>
+                <p id="maintenanceTeamMessage" class="message span-2" aria-live="polite"></p>
+                <div class="table-wrap"><table><thead><tr><th>Team</th><th>Districts</th><th>Period</th><th>Members</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="maintenanceTeamTable"></tbody></table></div>
+            </form>
+        </section>
         <section id="maintenanceEditor">
             <div class="section-heading">
                 <div>
@@ -62,6 +76,10 @@
 
             <form id="maintenanceForm" class="form-grid">
                 <input type="hidden" id="maintenanceEditId">
+                <div class="field span-2">
+                    <label for="maintenanceStationSearch">Search station</label>
+                    <input id="maintenanceStationSearch" type="search" placeholder="Type a station code, name, district, or category">
+                </div>
                 <div class="field">
                     <label for="stationId">Station</label>
                     <select id="stationId" required>
@@ -75,17 +93,34 @@
                 </div>
 
                 <fieldset class="span-2">
-                    <legend>Instruments serviced</legend>
+                    <legend>Installed instruments</legend>
                     <div id="instrumentOptions" class="instrument-grid">
-                        <p class="muted">Loading instruments...</p>
+                        <p class="muted">Select a station to list its installed instruments.</p>
                     </div>
-                    <p class="field-help">Select every instrument included in this maintenance activity.</p>
+                    <p class="field-help">For every listed instrument, enter findings and performed activities. A recommendation such as calibration or replacement automatically updates that installed instrument’s status when this record is saved.</p>
                 </fieldset>
                 <div class="span-2" id="maintenanceInstrumentDetails" aria-live="polite"></div>
 
+                <fieldset class="span-2" id="argDownloadedDataSection" hidden>
+                    <legend>Downloaded Automatic Rain Gauge data</legend>
+                    <p class="field-help">For this ARG maintenance visit, attach the raw data downloaded from the station. CSV, DAT, TXT, XLS, XLSX, and XLSM files up to 50 MB are accepted.</p>
+                    <div class="field">
+                        <label for="argDownloadedDataFile">Downloaded station data</label>
+                        <input id="argDownloadedDataFile" type="file" accept=".csv,.dat,.txt,.xls,.xlsx,.xlsm">
+                    </div>
+                    <div id="argDownloadedDataExisting" class="uploaded-file-status" aria-live="polite"></div>
+                </fieldset>
+
+                <div class="field span-2">
+                    <label for="maintenanceTeamId">Maintenance team</label>
+                    <select id="maintenanceTeamId" required disabled><option value="">Select a station and maintenance date first</option></select>
+                    <p id="maintenanceTeamAvailability" class="field-help">Choose a team scheduled for the station district and maintenance date.</p>
+                </div>
+
                 <div class="field span-2">
                     <label for="technicians">Technicians</label>
-                    <input type="text" id="technicians" maxlength="255" required>
+                    <input type="text" id="technicians" maxlength="255" readonly required>
+                    <p class="field-help">Team members are filled automatically from the selected maintenance team.</p>
                 </div>
 
                 <div class="form-actions span-2">
@@ -114,6 +149,7 @@
                 </div>
                 <fieldset class="span-2">
                     <legend>Stations covered by this report</legend>
+                    <div class="field report-station-scope"><label for="reportStationScope">Show stations</label><select id="reportStationScope"><option value="aws_site">AWS and same-site manual</option><option value="all">All stations</option></select></div>
                     <div class="report-station-picker">
                         <div class="report-district-panel">
                             <strong>District</strong>
@@ -189,7 +225,7 @@
             <div class="table-tools">
                 <div class="field search-field">
                     <label for="maintenanceSearch">Search maintenance</label>
-                    <input type="search" id="maintenanceSearch" placeholder="Station, issue, activity, technician or instrument">
+                    <input type="search" id="maintenanceSearch" placeholder="Station, finding, activity, technician or instrument">
                 </div>
                 <div class="field">
                     <label for="maintenancePageSize">Visits per page</label>
@@ -212,9 +248,11 @@
                             <th data-sort="station">Station</th>
                             <th data-sort="maintenance_date">Date</th>
                             <th data-sort="instruments">Instrument</th>
-                            <th data-sort="issue">Issue</th>
-                            <th data-sort="activity_done">Action done</th>
+                            <th data-sort="issue">Findings</th>
+                            <th data-sort="activity_done">Performed activities</th>
                             <th data-sort="recommendations">Recommendations</th>
+                            <th>Downloaded ARG data</th>
+                            <th>Maintenance team</th>
                             <th data-sort="technicians">Technicians</th>
                             <th data-sort="recorded_by">Recorded by</th>
                             <th id="maintenanceActionsHeading" hidden>Actions</th>
@@ -244,7 +282,8 @@
 
     <script src="js/config.js"></script>
     <script src="js/api.js?v=20261014dataupload"></script>
-    <script src="js/maintenance.js?v=20261012panels"></script>
+    <script src="js/maintenance-report-sites.js?v=20261020individual"></script>
+    <script src="js/maintenance.js?v=20261118qcrecommendationend"></script>
     <script src="js/maintenance-frequency.js?v=20261012panels"></script>
 </body>
 </html>

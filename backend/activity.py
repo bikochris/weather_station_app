@@ -34,6 +34,7 @@ RESOURCES = {
     "stations": ("station_id", "Station", "stations", "stations.html"),
     "instruments": ("instrument_id", "Instrument", "instruments", "instruments.html"),
     "maintenance_records": ("maintenance_id", "Maintenance", "maintenance", "maintenance.html"),
+    "maintenance_arg_downloads": ("maintenance_id", "ARG downloaded data", "maintenance", "maintenance.html"),
     "maintenance_reports": ("report_id", "Maintenance report", "maintenance_report", "maintenance.html#maintenanceReports"),
     "pre_maintenance_reports": ("report_id", "Pre-maintenance report", "pre_maintenance_report", "pre-maintenance-reports.html"),
     "suspected_data_records": ("suspected_data_id", "Quality control", "suspected_data", "suspected-data.html"),
@@ -252,7 +253,7 @@ class ActivityConnection:
                     cursor.execute(f"SELECT user_id FROM user_station_assignments WHERE station_id IN ({placeholders})", tuple(station_ids))
                     recipients.update(row["user_id"] for row in cursor.fetchall())
                 roles = {"Admin"}
-                if table in {"maintenance_records", "maintenance_reports", "pre_maintenance_reports", "station_instruments", "suspected_data_records", "station_inspections"}:
+                if table in {"maintenance_records", "maintenance_arg_downloads", "maintenance_reports", "pre_maintenance_reports", "station_instruments", "suspected_data_records", "station_inspections"}:
                     roles.add("Instrument Maintenance and Calibration Officer")
                 if table in {"suspected_data_records", "station_inspections", "station_inspection_comments", "station_inspection_reports", "station_inspection_photos", "monthly_reporting_status", "monthly_data_counts", "monthly_category_data_counts", "monthly_combined_data_counts", "volunteer_data_files", "volunteer_report_comments"}:
                     roles.update({"Observation Supervisor at HQ", "Data Quality Control Officer", "Observation Processing Officer"})

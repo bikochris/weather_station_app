@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rainfall report | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261017workspace">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="css/rainfall-report.css?v=20261119marker-toggle">
+</head>
+<body class="rainfall-report-page">
+    <header class="app-header"><div class="header-inner"><div><p class="eyebrow">Operations</p><h1>Weather Stations Management System</h1></div><nav aria-label="Primary navigation"><a href="index.html">Home</a><a href="rainfall-wind.html">Rainfall / wind</a><a class="active" aria-current="page" href="rainfall-report.html">Rainfall report</a></nav><div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div></div></header>
+    <main class="rainfall-main">
+        <div class="rainfall-page-heading"><p class="eyebrow">Daily reports</p><h2>Rainfall report</h2></div>
+        <section id="rainfallUploadSection" class="rainfall-section"><div class="rainfall-section-heading"><h3>Upload daily report</h3></div>
+            <form id="rainfallUploadForm" class="rainfall-upload-form"><div class="field"><label for="rainfallReportDate">Report date</label><input id="rainfallReportDate" type="date" required></div><div class="field rainfall-file-field"><label for="rainfallReportFile">Workbook</label><input id="rainfallReportFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></div><button id="rainfallUploadButton" type="submit">Upload report</button></form>
+            <p id="rainfallUploadMessage" class="rainfall-message" role="status" aria-live="polite"></p>
+        </section>
+        <section class="rainfall-section"><div class="rainfall-section-heading"><h3>Accumulated rainfall</h3><div class="rainfall-export-actions"><button id="rainfallDownloadXlsx" type="button" class="secondary-button" disabled>Download XLSX</button><button id="rainfallDownloadCsv" type="button" class="secondary-button" disabled>Download CSV</button></div></div>
+            <form id="rainfallFilters" class="rainfall-filter-form"><div class="field"><label for="rainfallFrom">From date</label><input id="rainfallFrom" type="date" required></div><div class="field"><label for="rainfallTo">To date (included)</label><input id="rainfallTo" type="date" required></div><div class="field"><label for="rainfallComparison">Station total</label><select id="rainfallComparison"><option value="all">All values</option><option value="gt">Greater than</option><option value="gte">At least</option><option value="lt">Less than</option><option value="lte">At most</option><option value="eq">Equal to</option></select></div><div class="field"><label for="rainfallThreshold">Threshold (mm)</label><input id="rainfallThreshold" type="number" min="0" step="any" disabled></div><div class="field"><label for="rainfallStationFilter">Station name</label><select id="rainfallStationFilter" data-multi-filter-separator=","><option value="">All stations</option></select></div><div class="field"><label for="rainfallDistrictFilter">District</label><select id="rainfallDistrictFilter" data-multi-filter-separator=","><option value="">All districts</option></select></div><div class="field"><label for="rainfallStationCategoryFilter">Station category</label><select id="rainfallStationCategoryFilter" data-multi-filter-separator=","><option value="">All categories</option></select></div><button id="rainfallApply" type="submit">Apply filters</button></form>
+            <p id="rainfallResultMessage" class="rainfall-message" role="status" aria-live="polite"></p>
+            <div class="rainfall-result-summary"><strong id="rainfallStationCount">0 stations</strong><span id="rainfallReportDays">0 report days</span><span id="rainfallRangeLabel"></span></div>
+            <section class="rainfall-heatmap-panel" aria-labelledby="rainfallHeatmapHeading">
+                <div class="rainfall-heatmap-heading"><div><h4 id="rainfallHeatmapHeading">Rwanda accumulated rainfall map</h4><p>Station totals are shown as a rainfall intensity surface inside Rwanda’s district boundaries, using the applied filters.</p></div></div>
+                <p id="rainfallHeatmapMeta" class="rainfall-heatmap-meta" aria-live="polite">Apply filters to display the station heatmap.</p>
+                <div id="rainfallHeatmap" class="rainfall-heatmap" aria-label="Accumulated rainfall heatmap"><p class="rainfall-heatmap-empty">No heatmap has been calculated yet.</p></div>
+            </section>
+            <div class="table-wrap"><table><thead><tr><th scope="col">Station</th><th scope="col">District</th><th scope="col">Station category</th><th scope="col">Accumulated rainfall (mm)</th><th scope="col">Days reported</th><th scope="col">Days in range</th></tr></thead><tbody id="rainfallResultRows"><tr><td colspan="6">No reports selected.</td></tr></tbody></table></div>
+        </section>
+        <section class="rainfall-section"><div class="rainfall-section-heading"><h3>Uploaded reports</h3></div><div class="table-wrap"><table><thead><tr><th scope="col">Report date</th><th scope="col">File</th><th scope="col">Stations</th><th scope="col">Uploaded by</th><th scope="col">Updated</th></tr></thead><tbody id="rainfallUploadRows"><tr><td colspan="5">Loading reports...</td></tr></tbody></table></div></section>
+    </main>
+    <script src="js/config.js"></script><script src="js/api.js?v=20261120multi-filters"></script><script src="vendor/leaflet/leaflet.js"></script><script src="vendor/turf/turf.min.js"></script><script src="js/observation-maps.js?v=20261120district-map"></script><script src="js/rainfall-report.js?v=20261120district-map"></script>
+</body>
+</html>

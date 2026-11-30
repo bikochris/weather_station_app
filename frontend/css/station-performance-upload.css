@@ -1,6 +1,10 @@
 .upload-performance-page .dashboard-content > * { min-width: 0; }
 .upload-performance-page .upload-chart-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-top: 24px; }
 .upload-performance-page .upload-chart-heading .field { width: 220px; max-width: 100%; }
+.upload-performance-page .upload-chart-controls { display: flex; gap: 12px; flex-wrap: wrap; }
+.upload-performance-page .upload-chart-controls .field { min-width: 140px; }
+.upload-performance-page .upload-period-total { border-top: 2px solid #9cb2bc; margin-top: 10px; padding-top: 18px; }
+.upload-performance-page .upload-period-total .upload-station-caption { font-weight: 700; }
 .upload-performance-page .upload-parameter { border: 0; border-bottom: 1px solid #d4dfe2; padding: 16px 0; margin: 0 0 16px; min-width: 0; }
 .upload-performance-page .upload-parameter legend { font-weight: 600; overflow-wrap: anywhere; }
 .upload-performance-page .upload-editor-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -12,6 +16,12 @@
 .upload-performance-page .upload-hour-grid label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
 .upload-performance-page .upload-hour-grid input { margin: 0; }
 .upload-performance-page .upload-notices { padding-left: 20px; overflow-wrap: anywhere; }
+.upload-performance-page .upload-preview { border-top: 1px solid #d4dfe2; margin-top: 18px; padding-top: 10px; }
+.upload-performance-page .upload-preview-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.upload-performance-page .upload-preview-lists ul { max-height: 220px; overflow: auto; padding-left: 20px; }
+.upload-performance-page .upload-preview-lists li { margin: 5px 0; }
+.upload-performance-page .upload-preview-lists .unrecognized { color: #a43a27; font-weight: 600; }
+@media (max-width: 600px) { .upload-performance-page .upload-preview-lists { grid-template-columns: minmax(0, 1fr); } }
 .upload-performance-page .upload-report-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 180px; }
 .upload-performance-page .upload-report-actions button { padding: 5px 8px; font-size: 12px; }
 .upload-performance-page #configDraft { color: #6c5420; }
@@ -42,6 +52,8 @@
     .upload-performance-page .upload-editor-grid { grid-template-columns: minmax(0, 1fr); }
     .upload-performance-page .upload-hour-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     .upload-performance-page .upload-chart-heading { align-items: stretch; flex-direction: column; }
+    .upload-performance-page .upload-chart-controls,
+    .upload-performance-page .upload-chart-controls .field { width: 100%; }
 }
 .upload-time-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .upload-time-row input { width: 140px; max-width: 100%; }
@@ -49,15 +61,14 @@
 .upload-performance-page .horizontal-bar-row.upload-grouped-row { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); padding: 16px 0; border-bottom: 1px solid #d4dfe2; align-items: start; }
 .upload-performance-page .upload-station-caption { padding-top: 3px; overflow-wrap: anywhere; }
 .upload-performance-page .upload-percentage-bars { min-width: 0; }
-.upload-performance-page .upload-percentage-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 66px; align-items: center; gap: 8px; min-height: 26px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.upload-performance-page .upload-percentage-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 78px; align-items: center; gap: 10px; min-height: 32px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .upload-performance-page .percentage-grouped .upload-percentage-row[data-status=available],
 .upload-performance-page .percentage-dots .upload-percentage-row[data-status=available] { margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid #d4dfe2; }
 .upload-performance-page .upload-percentage-row:focus-visible { outline: 2px solid #168175; outline-offset: 2px; }
-.upload-performance-page .upload-percentage-value { text-align: right; white-space: nowrap; color: #183f51; }
-.upload-performance-page .upload-percentage-track { height: 16px; background: repeating-linear-gradient(to right, transparent 0, transparent calc(25% - 1px), #ced8de calc(25% - 1px), #ced8de 25%), #eef2f5; border-right: 1px solid #ced8de; overflow: hidden; }
+.upload-performance-page .upload-percentage-value { text-align: right; white-space: nowrap; color: #183f51; font-size: 14px; font-weight: 700; }
+.upload-performance-page .upload-percentage-track { height: 18px; background: #e7eef1; overflow: hidden; }
 .upload-performance-page .upload-percentage-fill { display: block; height: 100%; }
 .upload-performance-page .qc-available { background: #f2c744; }
-.upload-performance-page .upload-percentage-axis { display: flex; justify-content: space-between; margin: 5px 74px 0 72px; color: #657582; font-size: 10px; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
     .upload-performance-page .horizontal-bar-row.upload-grouped-row { grid-template-columns: minmax(0, 1fr); }
     .upload-performance-page .upload-station-caption { font-weight: 600; padding: 0 0 6px; }
@@ -67,15 +78,15 @@
 .upload-performance-page .percentage-dots .upload-percentage-track::after { content: ""; position: absolute; width: 10px; height: 10px; top: 3px; left: clamp(5px, calc(var(--percentage) * 1%), calc(100% - 5px)); transform: translateX(-50%); border-radius: 50%; background: var(--metric-color); border: 1px solid #54606a; box-sizing: border-box; }
 .upload-performance-page .percentage-dots .percentage-empty .upload-percentage-track::after { display: none; }
 .upload-performance-page :is(.percentage-columns, .percentage-rings, .percentage-heatmap, .percentage-numbers) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.upload-performance-page :is(.percentage-columns, .percentage-rings, .percentage-heatmap, .percentage-numbers).percentage-single { grid-template-columns: minmax(0, 1fr); }
 .upload-performance-page :is(.percentage-columns, .percentage-rings, .percentage-heatmap, .percentage-numbers) .upload-percentage-row { grid-template-columns: minmax(0, 1fr); text-align: center; gap: 6px; min-width: 0; }
 .upload-performance-page :is(.percentage-columns, .percentage-rings, .percentage-heatmap, .percentage-numbers) .upload-percentage-value { text-align: center; }
-.upload-performance-page .percentage-columns { position: relative; padding-left: 34px; gap: 8px; }
+.upload-performance-page .percentage-columns { position: relative; gap: 8px; }
 .upload-performance-page .percentage-columns .upload-percentage-row { grid-template-rows: 22px 132px 22px; }
 .upload-performance-page .percentage-columns .upload-percentage-name { grid-row: 3; }
 .upload-performance-page .percentage-columns .upload-percentage-value { grid-row: 1; }
-.upload-performance-page .percentage-columns .upload-percentage-track { grid-row: 2; height: 132px; width: 100%; max-width: 48px; margin: auto; display: flex; align-items: end; border: 0; background: repeating-linear-gradient(to top, transparent 0, transparent calc(25% - 1px), #ced8de calc(25% - 1px), #ced8de 25%), #eef2f5; }
+.upload-performance-page .percentage-columns .upload-percentage-track { grid-row: 2; height: 132px; width: 100%; max-width: 48px; margin: auto; display: flex; align-items: end; border: 0; background: #e7eef1; }
 .upload-performance-page .percentage-columns .upload-percentage-fill { width: 100% !important; height: calc(var(--percentage) * 1%); }
-.upload-performance-page .percentage-columns .upload-percentage-axis { position: absolute; left: 0; top: 28px; height: 132px; margin: 0; flex-direction: column-reverse; }
 .upload-performance-page .percentage-rings .upload-percentage-track { position: relative; width: 88px; height: 88px; max-width: 100%; aspect-ratio: 1; border: 0; border-radius: 50%; margin: auto; background: conic-gradient(var(--metric-color) calc(var(--percentage) * 1%), #e4eaed 0); }
 .upload-performance-page .percentage-rings .upload-percentage-track::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: #f4f7f8; }
 .upload-performance-page :is(.percentage-rings, .percentage-heatmap, .percentage-numbers) .upload-percentage-fill { display: none; }

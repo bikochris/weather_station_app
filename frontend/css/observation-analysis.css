@@ -5,6 +5,12 @@
 .observation-analysis-page .section-heading h2 { font-size: 20px; overflow-wrap: anywhere; }
 .observation-analysis-page .analysis-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 16px 0; }
 .observation-analysis-page .analysis-filter-grid .form-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+.observation-analysis-page .analysis-rainfall-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.observation-analysis-page .analysis-rainfall-controls .field { width: min(220px, 100%); }
+.observation-analysis-page .analysis-rainfall-controls :is(input, select) { width: 100%; min-width: 0; }
+.observation-analysis-page .analysis-rainfall-controls button { min-height: 42px; }
+.observation-analysis-page .analysis-map-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; white-space: nowrap; }
+.observation-analysis-page .analysis-rainfall-controls .analysis-map-toggle input { width: 18px; height: 18px; margin: 0; }
 .observation-analysis-page .analysis-filter-grid input,
 .observation-analysis-page .analysis-filter-grid select { width: 100%; min-width: 0; }
 .observation-analysis-page .analysis-filter-grid .multi-filter { min-width: 0; width: 100%; }

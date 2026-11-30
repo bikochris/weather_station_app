@@ -10,7 +10,13 @@
     let applied = null;
     let controller = null;
     let sequence = 0;
+    let rainfallController = null;
+    let rainfallSequence = 0;
+    let rainfallApplied = null;
+    let rainfallRows = [];
+    let latestMapData = null;
     let defaults = {pair: "", parameter: "temperature"};
+    const workspace = window.observationWorkspace;
     const charts = new Map();
     const observer = new ResizeObserver(entries => entries.forEach(entry => charts.get(entry.target)?.()));
 
@@ -340,14 +346,22 @@
 
     function render(data) {
         clearCharts();
-        document.querySelectorAll("[data-metric]").forEach(element => { element.textContent = display(data.summary?.[element.dataset.metric]); });
+        document.querySelectorAll("[data-metric]").forEach(element => {
+            const key = element.dataset.metric, value = display(data.summary?.[key]);
+            element.textContent = value === "-" ? value : key === "max_daily_rainfall" ? `${value} mm` : value;
+        });
         const warnings = field("analysisWarnings"); warnings.replaceChildren();
         for (const warning of data.warnings || []) { const item = document.createElement("li"); item.textContent = String(warning); warnings.append(item); }
         warnings.hidden = !warnings.childElementCount;
-        const station = row => row.station_name ? `${row.station_code || row.station || ""} - ${row.station_name}` : row.station_code ?? row.station;
+        const station = row => row.station_name || row.station_code || row.station;
+        const district = row => row.district || options?.stations?.find(item => String(item.station_code) === String(row.station_code))?.district || "-";
         if (comparison) {
             const stationName = code => options?.stations?.find(station => station.station_code === code)?.station_name || code;
-            table("comparisonRows", data.rows, ["site", row => stationName(row.manual_station), row => stationName(row.automatic_station), "parameter", "time", row => display(row.manual), row => display(row.automatic), row => display(number(row.difference) === null ? null : Math.abs(number(row.difference)))]);
+            const withUnit = (row, value) => {
+                const unit = options?.comparisons?.find(rule => rule.id === row.parameter_id)?.unit;
+                return number(value) === null ? "-" : `${display(value)}${unit ? ` ${unit}` : ""}`;
+            };
+            table("comparisonRows", data.rows, ["site", row => stationName(row.manual_station), row => stationName(row.automatic_station), "parameter", "time", row => withUnit(row, row.manual), row => withUnit(row, row.automatic), row => withUnit(row, number(row.difference) === null ? null : Math.abs(number(row.difference)))]);
             const roses = data.roses || {};
             const max = Math.max(0, ...(roses.manual?.bins || []).map(value => number(value) || 0), ...(roses.automatic?.bins || []).map(value => number(value) || 0));
             for (const [name, color] of [["manual", "#147d70"], ["automatic", "#aa4168"]]) {
@@ -375,18 +389,81 @@
             document.querySelector('[data-metric="r_squared"]').textContent = mixed ? "See by parameter" : display(records[0]?.r_squared ?? data.summary?.r_squared, 4);
         } else {
             window.renderMonitoringHeatmaps?.(data);
-            table("rainRows", data.rain_rows, [station, "element", "time", row => display(row.value)]);
-            const count = row => display(String(row.element) === "5" ? row.manual_count : row.automatic_count ?? row.count);
-            table("dailyRows", data.daily_max, [station, row => (row.time ?? row.date)?.slice(0, 10), row => display(row.value), count]);
-            table("windRows", data.wind_max, [station, "time", row => display(row.value)]);
-            table("dailyObservationRows", data.daily_rows, [station, "element", row => row.time?.slice(0, 10), row => display(row.value), count]);
+            const percent = row => number(row.availability_percent) === null ? "-" : `${display(row.availability_percent, 2)}%`;
+            table("dailyRows", data.daily_max, [station, district, row => (row.time ?? row.date)?.slice(0, 10), row => display(row.value), percent]);
+            table("windRows", data.wind_max, [station, district, "time", row => display(row.value), percent]);
         }
-        seriesCharts(data);
+        if (comparison) seriesCharts(data);
+    }
+
+    function rainfallQuery() {
+        const query = new URLSearchParams();
+        if (applied?.get("station_code")) query.set("station_code", applied.get("station_code"));
+        const mode = field("rainfallRecordMode").value;
+        query.set("mode", mode);
+        if (mode === "accumulation") {
+            const start = field("rainfallStart"), end = field("rainfallEnd");
+            end.setCustomValidity(start.value && end.value && start.value > end.value ? "End day must be on or after start day." : "");
+            if (!field("rainfallRecordFilters").reportValidity()) return null;
+            query.set("start", start.value); query.set("end", end.value);
+        }
+        return query;
+    }
+
+    async function loadRainfallRecords() {
+        if (comparison || !applied) return;
+        const query = rainfallQuery(); if (!query) return;
+        rainfallController?.abort(); rainfallController = new AbortController();
+        const request = ++rainfallSequence, mode = query.get("mode");
+        const message = field("rainfallRecordMessage");
+        message.textContent = "Loading rainfall records..."; message.hidden = false;
+        field("analysisCsv").disabled = true;
+        try {
+            const response = await checked(await apiFetch(`/observation-analysis/rainfall-records?${query}`, {signal: rainfallController.signal}), "Unable to load rainfall records.");
+            const data = await response.json(); if (request !== rainfallSequence) return;
+            const station = row => row.station_name || row.station_code;
+            const district = row => row.district || options?.stations?.find(item => String(item.station_code) === String(row.station_code))?.district || "-";
+            table("rainRows", data.rows, [station, district, "element", row => mode === "latest" ? row.time : row.time?.slice(0, 10), row => display(row.value), row => display(row.count)]);
+            field("rainfallRecordCaption").textContent = mode === "latest"
+                ? "Latest numeric rainfall reading at each station and element"
+                : `Rainfall accumulated from ${query.get("start")} through ${query.get("end")} (08:00 to next 08:00)`;
+            field("rainTimeHeading").textContent = mode === "latest" ? "Time" : "From day";
+            rainfallApplied = new URLSearchParams(query);
+            rainfallRows = data.rows || [];
+            if (field("rainfallRecordMapToggle").checked && latestMapData) await showRainfallRecordMap();
+            field("analysisCsv").disabled = false;
+            message.textContent = (data.warnings || []).join(" ");
+            message.hidden = !message.textContent; message.classList.remove("error");
+        } catch (error) {
+            if (request !== rainfallSequence || error.name === "AbortError") return;
+            rainfallApplied = null; rainfallRows = []; table("rainRows", [], ["station_name", "district", "element", "time", "value", "count"]);
+            message.textContent = error.message; message.hidden = false; message.classList.add("error");
+        }
+    }
+
+    async function showRainfallRecordMap() {
+        if (!rainfallApplied || !latestMapData || !field("rainfallRecordMapToggle").checked) return;
+        const mode = rainfallApplied.get("mode");
+        const range = mode === "latest" ? "Latest available reading" : `${rainfallApplied.get("start")} to ${rainfallApplied.get("end")}`;
+        await window.renderRainfallRecordMap?.(rainfallRows, latestMapData.stations || options.stations || [], mode, range);
+    }
+
+    function setRainfallMode() {
+        const interval = field("rainfallRecordMode").value === "accumulation";
+        for (const control of document.querySelectorAll(".rainfall-interval")) control.hidden = !interval;
+        field("applyRainfallRecords").hidden = !interval;
+        for (const id of ["rainfallStart", "rainfallEnd"]) field(id).required = interval;
+        if (interval) {
+            field("rainfallStart").value ||= field("analysisStart").value;
+            field("rainfallEnd").value ||= field("analysisEnd").value;
+        }
+        loadRainfallRecords();
     }
 
     async function load() {
         if (!options || !validate()) return;
         controller?.abort(); controller = new AbortController();
+        if (!comparison) { rainfallController?.abort(); rainfallApplied = null; }
         const request = ++sequence; const query = parameters();
         if (comparison && field("comparisonFilter").options.length === 1) {
             applied = null; render({}); field("analysisCsv").disabled = true;
@@ -416,12 +493,12 @@
             applied = new URLSearchParams(query); field("analysisScope").textContent = scope(applied);
             field("analysisCsv").disabled = false;
             setMessage("");
-            if (!comparison) await loadMaps(query, request);
+            if (!comparison) { await loadRainfallRecords(); if (request === sequence) await loadMaps(query, request); }
         } catch (error) {
             if (request !== sequence || error.name === "AbortError") return;
             applied = null; render({}); field("analysisScope").textContent = "No analysis loaded.";
             setMessage(error.message, true);
-            if (!comparison) await loadMaps(query, request);
+            if (!comparison) { table("rainRows", [], ["station_name", "district", "element", "time", "value", "count"]); await loadMaps(query, request); }
         } finally {
             window.clearInterval(timer);
             if (request === sequence) { field("applyAnalysis").disabled = false; document.querySelector("main").setAttribute("aria-busy", "false"); }
@@ -434,7 +511,9 @@
         try {
             const response = await checked(await apiFetch(`/observation-analysis/maps?${dates}`, {signal: controller.signal}), "Unable to load all-station maps.");
             const data = await response.json(); if (request !== sequence) return;
+            latestMapData = data;
             await window.renderMonitoringMaps?.(data, {stations: data.stations || options.stations});
+            await showRainfallRecordMap();
         } catch (error) {
             if (request !== sequence || error.name === "AbortError") return;
             for (const kind of ["rainfall", "wind"]) field(`${kind}GeographicMap`).textContent = error.message;
@@ -443,9 +522,78 @@
 
     function setDefaults() {
         field("analysisFilters").reset();
+        field("districtFilter").value = ""; field("categoryFilter").value = "";
+        updateLocationChoices();
         if (comparison) { field("pairFilter").value = defaults.pair; updateElementChoices(); field("comparisonFilter").value = [...field("comparisonFilter").options].some(option => option.value === defaults.parameter) ? defaults.parameter : ""; }
-        else { field("stationFilter").value = ""; field("analysisPeriod").value = "day"; }
+        else { field("stationFilter").value = ""; field("analysisPeriod").value = "day";
+            field("rainfallRecordMode").value = "latest"; field("rainfallStart").value = ""; field("rainfallEnd").value = "";
+            field("rainfallRecordMapToggle").checked = false;
+            for (const control of document.querySelectorAll(".rainfall-interval")) control.hidden = true;
+            field("applyRainfallRecords").hidden = true;
+            for (const id of ["rainfallStart", "rainfallEnd"]) field(id).required = false;
+        }
         field("analysisEnd").setCustomValidity("");
+    }
+
+    function captureWorkspace() {
+        const saved = workspace.state();
+        const pairIds = comparison ? field("pairFilter").value : "";
+        const pairs = (options?.pairs || []).filter(pair => pairIds.split("|").includes(pair.id));
+        const selectedRules = comparison ? field("comparisonFilter").value.split("|").filter(Boolean) : [];
+        return {...saved, districts: field("districtFilter").value, categories: field("categoryFilter").value,
+            stations: comparison ? pairs.flatMap(pair => [pair.manual_code, pair.automatic_code]).join("|") : field("stationFilter").value,
+            elements: comparison ? (options?.comparisons || []).filter(rule => selectedRules.includes(rule.id))
+                .flatMap(rule => [rule.manual_element, rule.automatic_element]).join("|") : saved.elements || "",
+            pairs: pairIds, comparisons: comparison ? field("comparisonFilter").value : "",
+            start: field("analysisStart").value, end: field("analysisEnd").value, period: field("analysisPeriod").value};
+    }
+
+    function updateLocationChoices(changed) {
+        if (!options) return;
+        const stations = options.stations || [];
+        const fill = (id, values, all) => {
+            const select = field(id), previous = select.value;
+            select.replaceChildren(new Option(all, ""), ...values.map(value => new Option(value, value)));
+            workspace.validSelection(select, previous);
+        };
+        if (!changed) fill("districtFilter", [...new Set(stations.map(item => item.district).filter(Boolean))].sort(), "All districts");
+        const districts = new Set(field("districtFilter").value.split("|").filter(Boolean));
+        const inDistrict = stations.filter(item => !districts.size || districts.has(item.district));
+        if (changed !== "categoryFilter") fill("categoryFilter", [...new Set(inDistrict.map(item => item.station_category).filter(Boolean))].sort(), "All categories");
+        const categories = new Set(field("categoryFilter").value.split("|").filter(Boolean));
+        const eligible = new Set(inDistrict.filter(item => !categories.size || categories.has(item.station_category)).map(item => item.station_code));
+        const id = comparison ? "pairFilter" : "stationFilter";
+        const select = field(id), previous = select.value;
+        if (comparison) {
+            select.replaceChildren(new Option("All pairs", ""), ...(options.pairs || [])
+                .filter(pair => !districts.size && !categories.size || eligible.has(pair.manual_code) || eligible.has(pair.automatic_code))
+                .map(pair => new Option(pair.label, pair.id)));
+        } else {
+            select.replaceChildren(new Option("All stations", ""), ...stations.filter(item => eligible.has(item.station_code))
+                .map(item => new Option(`${item.station_code} - ${item.station_name}${item.station_category ? ` (${item.station_category})` : ""}`, item.station_code)));
+        }
+        workspace.validSelection(select, previous);
+        if (comparison) updateElementChoices();
+    }
+
+    function restoreWorkspace(saved) {
+        workspace.validSelection(field("districtFilter"), saved.districts);
+        updateLocationChoices("districtFilter");
+        workspace.validSelection(field("categoryFilter"), saved.categories);
+        updateLocationChoices("categoryFilter");
+        const id = comparison ? "pairFilter" : "stationFilter";
+        if (comparison) {
+            const codes = new Set(String(saved.stations || "").split("|").filter(Boolean));
+            const matched = (options?.pairs || []).filter(pair => codes.has(pair.manual_code) || codes.has(pair.automatic_code)).map(pair => pair.id);
+            workspace.validSelection(field(id), saved.pairs || matched.join("|"));
+            updateElementChoices();
+            const elements = new Set(String(saved.elements || "").split("|").filter(Boolean));
+            const rules = (options?.comparisons || []).filter(rule => elements.has(rule.manual_element) || elements.has(rule.automatic_element)).map(rule => rule.id);
+            workspace.validSelection(field("comparisonFilter"), saved.comparisons || rules.join("|"));
+        } else workspace.validSelection(field(id), saved.stations);
+        field("analysisStart").value = saved.start || "";
+        field("analysisEnd").value = saved.end || "";
+        if ([...field("analysisPeriod").options].some(option => option.value === saved.period)) field("analysisPeriod").value = saved.period;
     }
 
     function updateElementChoices() {
@@ -485,7 +633,7 @@
                 if (!(options.comparisons || []).some(item => item.id === defaults.parameter)) defaults.parameter = String(options.comparisons?.[0]?.id || "");
             } else fill("stationFilter", options.stations || [], station => `${station.station_code} - ${station.station_name}${station.station_category ? ` (${station.station_category})` : ""}`, "station_code");
             table("analysisRunRows", options.runs, ["run_id", "filename", "created_at"], "No observation uploads available.");
-            setDefaults(); await load();
+            setDefaults(); if (Object.keys(workspace.state()).length) restoreWorkspace(workspace.state()); await load();
         } catch (error) { setMessage(error.message, true); field("retryOptions").hidden = false; }
     }
 
@@ -493,21 +641,32 @@
         initializeShell(); if (!await requireSession()) return;
         for (const id of ["analysisStart", "analysisEnd"]) field(id).addEventListener("input", () => field("analysisEnd").setCustomValidity(""));
         field("analysisFilters").addEventListener("submit", event => { event.preventDefault(); load(); });
+        for (const id of ["districtFilter", "categoryFilter"]) field(id).addEventListener("change", () => updateLocationChoices(id));
         if (comparison) field("pairFilter").addEventListener("change", updateElementChoices);
-        field("resetAnalysis").addEventListener("click", () => { setDefaults(); load(); });
+        field("resetAnalysis").addEventListener("click", () => { setDefaults(); workspace.clearState(); load(); });
+        workspace.mountViews(field("analysisFilters"), captureWorkspace, saved => { restoreWorkspace(saved); workspace.saveState(captureWorkspace()); load(); });
         field("retryOptions").addEventListener("click", loadOptions);
+        if (!comparison) {
+            field("rainfallRecordMode").addEventListener("change", setRainfallMode);
+            field("rainfallRecordMapToggle").addEventListener("change", async () => {
+                if (field("rainfallRecordMapToggle").checked) await showRainfallRecordMap();
+                else if (latestMapData) await window.renderMonitoringMaps?.(latestMapData, {stations: latestMapData.stations || options.stations});
+            });
+            field("rainfallRecordFilters").addEventListener("submit", event => { event.preventDefault(); loadRainfallRecords(); });
+            for (const id of ["rainfallStart", "rainfallEnd"]) field(id).addEventListener("input", () => field("rainfallEnd").setCustomValidity(""));
+        }
         document.querySelectorAll(".analysis-chart-panel").forEach(panel => panel.addEventListener("toggle", () => charts.forEach(draw => draw())));
-        field("analysisFilters").addEventListener("change", () => { if (applied) field("analysisScope").textContent = `${scope(applied)} | Filter changes pending Apply`; });
+        field("analysisFilters").addEventListener("change", () => { if (options) workspace.saveState(captureWorkspace()); if (applied) field("analysisScope").textContent = `${scope(applied)} | Filter changes pending Apply`; });
         field("analysisCsv").addEventListener("click", async () => {
-            if (!applied) return;
-            const query = new URLSearchParams(applied); query.set("format", "csv"); field("analysisCsv").disabled = true;
+            if (!applied || (!comparison && !rainfallApplied)) return;
+            const query = new URLSearchParams(comparison ? applied : rainfallApplied); query.set("format", "csv"); field("analysisCsv").disabled = true;
             try {
-                const response = await checked(await apiFetch(`${endpoint}?${query}`), "Unable to download filtered CSV.");
+                const response = await checked(await apiFetch(`${comparison ? endpoint : "/observation-analysis/rainfall-records"}?${query}`), "Unable to download filtered CSV.");
                 const url = URL.createObjectURL(await response.blob()); const link = document.createElement("a");
-                link.href = url; link.download = comparison ? "manual-automatic.csv" : "rainfall-wind.csv"; document.body.append(link); link.click(); link.remove();
+                link.href = url; link.download = comparison ? "manual-automatic.csv" : `rainfall-${rainfallApplied.get("mode")}.csv`; document.body.append(link); link.click(); link.remove();
                 window.setTimeout(() => URL.revokeObjectURL(url), 1000); setMessage("Filtered CSV downloaded.");
             } catch (error) { setMessage(error.message, true); }
-            finally { field("analysisCsv").disabled = !applied; }
+            finally { field("analysisCsv").disabled = !applied || (!comparison && !rainfallApplied); }
         });
         await loadOptions();
     });

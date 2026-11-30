@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Internal Audit | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261114audit">
+</head>
+<body data-audit-type="Internal">
+    <header class="app-header">
+        <div class="header-inner">
+            <div><p class="eyebrow">Governance</p><h1>Weather Stations Management System</h1></div>
+            <nav aria-label="Primary navigation">
+                <a href="index.html">Home</a><a href="stations.html">Stations</a><a href="sites.html">Sites</a>
+                <a href="maintenance.html">Maintenance</a><a href="station-inspections.html">Inspections</a>
+                <a href="discussions.html">Discussions</a><a href="suspected-data.html">QC</a>
+                <a class="active" href="internal-audit.html">Internal audit</a><a href="external-audit.html">External audit</a>
+                <a href="instruments.html">Instruments</a><a href="reporting-status.html">Reporting</a>
+                <a href="kpi.html">Dashboard</a><a href="search.html">Search</a>
+                <a class="user-directory-access" href="users.html" hidden>Users</a>
+            </nav>
+            <div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div>
+        </div>
+    </header>
+
+    <main class="dashboard-layout audit-layout">
+        <div class="dashboard-content">
+            <section id="auditReportSection">
+                <div class="section-heading"><div><p class="eyebrow">Assurance register</p><h2>Report internal audit finding</h2><p class="muted">A submitted finding notifies every active platform user, including observers assigned to the station.</p></div></div>
+                <form id="auditFindingForm" class="form-grid">
+                    <div class="field"><label for="auditStation">Station</label><select id="auditStation" required><option value="">Loading stations...</option></select></div>
+                    <div class="field"><label for="auditAuditeeTeam">Auditee team</label><select id="auditAuditeeTeam" required><option value="">Select the responsible team</option></select></div>
+                    <div class="field"><label for="auditSeverity">Non-conformity category</label><select id="auditSeverity" required><option value="">Select a category</option><option value="Low">Low</option><option value="Middle">Middle</option><option value="High">High</option></select></div>
+                    <div class="field"><label for="auditFirstOccurrence">First occurrence?</label><select id="auditFirstOccurrence" required><option value="">Select an option</option><option value="true">Yes — first occurrence</option><option value="false">No — recurring finding</option></select></div>
+                    <div class="field span-2"><label for="auditIssue">Identified issue</label><textarea id="auditIssue" maxlength="5000" placeholder="Describe the non-conformity, evidence, requirement affected, and expected correction." required></textarea></div>
+                    <div class="form-actions span-2"><button type="submit">Submit audit finding</button></div>
+                    <p id="auditReportMessage" class="message span-2" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section id="auditResolutionSection" hidden>
+                <div class="section-heading"><div><p class="eyebrow">Auditee response</p><h2>Record resolution taken</h2><p id="auditResolutionContext" class="muted"></p></div><button id="cancelAuditResolution" class="secondary-button" type="button">Close</button></div>
+                <form id="auditResolutionForm" class="form-grid">
+                    <input id="auditResolutionId" type="hidden">
+                    <div class="field span-2"><label for="auditResolutionTaken">Resolution taken</label><textarea id="auditResolutionTaken" maxlength="5000" placeholder="State the corrective action completed, responsible people, and evidence." required></textarea></div>
+                    <div class="field"><label for="auditResolutionStatus">Resolution status</label><select id="auditResolutionStatus" required><option value="Under Resolution">Under resolution</option><option value="Resolved">Resolved — send to auditor review</option></select></div>
+                    <div class="form-actions"><button type="submit">Save resolution</button></div>
+                    <p id="auditResolutionMessage" class="message span-2" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section id="auditReviewSection" hidden>
+                <div class="section-heading"><div><p class="eyebrow">Auditor verification</p><h2>Review resolved finding</h2><p id="auditReviewContext" class="muted"></p></div><button id="cancelAuditReview" class="secondary-button" type="button">Close</button></div>
+                <form id="auditReviewForm" class="form-grid">
+                    <input id="auditReviewId" type="hidden">
+                    <div class="field"><label for="auditReviewSolved">Auditor decision</label><select id="auditReviewSolved" required><option value="true">Confirm solved and close</option><option value="false">Return for further action</option></select></div>
+                    <div class="field span-2"><label for="auditReviewComment">Auditor review comment</label><textarea id="auditReviewComment" maxlength="5000" placeholder="State why the finding is closed or what remains to be corrected." required></textarea></div>
+                    <div class="form-actions span-2"><button type="submit">Save auditor review</button></div>
+                    <p id="auditReviewMessage" class="message span-2" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section>
+                <div class="section-heading history-heading"><div><p class="eyebrow">Finding register</p><h2>Internal audit findings</h2></div><div class="filter-bar audit-filter-bar">
+                    <div class="field"><label for="auditStationFilter">Station</label><select id="auditStationFilter"><option value="">All stations</option></select></div>
+                    <div class="field"><label for="auditTeamFilter">Auditee team</label><select id="auditTeamFilter"><option value="">All teams</option></select></div>
+                    <div class="field"><label for="auditSeverityFilter">Non-conformity</label><select id="auditSeverityFilter"><option value="">All categories</option><option value="Low">Low</option><option value="Middle">Middle</option><option value="High">High</option></select></div>
+                    <div class="field"><label for="auditStatusFilter">Status</label><select id="auditStatusFilter"><option value="">All statuses</option><option value="Open">Open</option><option value="Under Resolution">Under resolution</option><option value="Resolved">Resolved</option><option value="Reopened">Reopened</option><option value="Closed">Closed</option></select></div>
+                    <div class="field"><label for="auditDateFrom">Reported from</label><input id="auditDateFrom" type="date"></div>
+                    <div class="field"><label for="auditDateTo">Reported to</label><input id="auditDateTo" type="date"></div>
+                    <button id="refreshAuditFindings" class="secondary-button" type="button">Refresh</button>
+                </div></div>
+                <div class="table-tools">
+                    <div class="field search-field"><label for="auditFindingSearch">Search findings</label><input id="auditFindingSearch" type="search" placeholder="Station, issue, team, reporter, resolution or status"></div>
+                    <div class="field"><label for="auditFindingPageSize">Rows per page</label><select id="auditFindingPageSize"><option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select></div>
+                    <button id="auditExportCsv" class="secondary-button" type="button">Export CSV</button><button id="auditExportPdf" class="secondary-button" type="button">Export PDF</button>
+                </div>
+                <div class="table-wrap"><table class="audit-findings-table" data-server-sorted="true"><thead><tr>
+                    <th data-sort="station">Station</th><th data-sort="district">District</th><th data-sort="issue">Identified issue</th><th data-sort="non_conformity">Category</th><th>First occurrence</th><th data-sort="auditee_team">Auditee team</th><th data-sort="reported_by">Reported by</th><th data-sort="reported_at">Reported at</th><th data-sort="resolution">Resolution taken</th><th data-sort="resolution_status">Status</th><th data-sort="resolved_by">Resolved by</th><th data-sort="auditor_review">Auditor review</th><th>Review comment</th><th>Actions</th>
+                </tr></thead><tbody id="auditFindingsTable"><tr><td colspan="14">Loading audit findings...</td></tr></tbody></table></div>
+                <div id="auditFindingPagination" class="pagination-bar"></div>
+            </section>
+        </div>
+        <aside class="dashboard-sidebar" aria-label="Audit finding summary"><p class="eyebrow">Audit overview</p><h2>Internal audit</h2><div class="summary-panel"><div class="metric-grid"><div class="metric-item"><span>Findings</span><strong id="auditTotalMetric">0</strong></div><div class="metric-item"><span>Open / returned</span><strong id="auditOpenMetric">0</strong></div><div class="metric-item"><span>Awaiting review</span><strong id="auditResolvedMetric">0</strong></div><div class="metric-item"><span>Confirmed closed</span><strong id="auditClosedMetric">0</strong></div></div><div class="summary-breakdowns"><div><h3>By non-conformity</h3><div id="auditSeverityBreakdown" class="breakdown-grid"></div></div><div><h3>By auditee team</h3><div id="auditTeamBreakdown" class="breakdown-grid"></div></div></div></div></aside>
+    </main>
+    <script src="js/config.js"></script><script src="js/api.js?v=20261114audit"></script><script src="js/audit-findings.js?v=20261114audit"></script>
+</body>
+</html>

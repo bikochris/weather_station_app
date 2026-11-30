@@ -70,34 +70,53 @@
             const group = coLocated.get(key); group.sum += point.value; group.count++;
         }
         const features = turf.featureCollection([...coLocated.values()].map(group => turf.point(group.coord, {value: group.sum / group.count})));
+        const countryArea = turf.area(geo);
         const hull = features.features.length >= 3 ? turf.convex(features) : null;
+        const coverage = hull ? turf.area(hull) / countryArea : 0;
+        const hasSufficientCoverage = Boolean(hull && coverage >= 0.05);
+        let interpolationReason = "";
+        if (features.features.length < 3) interpolationReason = `Only ${features.features.length} located station${features.features.length === 1 ? " is" : "s are"} available; at least 3 geographically spread stations are needed.`;
+        else if (!hull) interpolationReason = "The station locations do not form an area suitable for interpolation.";
+        else if (!hasSufficientCoverage) interpolationReason = `The station locations cover only ${(coverage * 100).toFixed(1)}% of Rwanda; a country-wide estimate would be misleading.`;
         ctx.save(); ctx.clip(country, "evenodd"); ctx.fillStyle = "#f1f4f0"; ctx.fillRect(0, 0, canvas.width, canvas.height);
         let estimated = false;
-        if (hull) {
-            ctx.save(); ctx.clip(pathFor(hull.geometry, project));
+        if (hasSufficientCoverage) {
             if (low === high) { ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height); }
             else {
+                // Interpolate across the entire national bounding box, then clip to Rwanda.
+                // The base fill prevents small gaps between contour bands at the country edge.
                 const grid = turf.interpolate(features, 2, {gridType: "point", property: "value", weight: 2, bbox});
                 const breaks = Array.from({length: 6}, (_, index) => low + (high - low) * index / 5);
-                // Small outer padding includes observations equal to the extrema.
                 breaks[0] -= (high - low) * 1e-8; breaks[5] += (high - low) * 1e-8;
+                ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
                 const bands = turf.isobands(grid, breaks, {zProperty: "value"});
                 bands.features.forEach((feature, index) => { ctx.fillStyle = palette[index]; ctx.fill(pathFor(feature.geometry, project), "evenodd"); });
             }
-            ctx.restore(); estimated = true;
+            estimated = true;
         }
         ctx.restore();
-        return {canvas, project, bbox, estimated, sites: coLocated.size};
+        return {canvas, project, bbox, estimated, sites: coLocated.size, interpolationReason};
     }
 
-    function create(host, geo, points, kind, range) {
-        const old = states.get(kind);
-        if (old) { old.observer.disconnect(); old.map.remove(); states.delete(kind); }
+    function create(host, geo, points, kind, range, labels = {}) {
+        const stateKey = labels.stateKey || kind;
+        const mapScope = labels.mapScope || "Rwanda";
+        const old = states.get(stateKey);
+        if (old) { old.observer.disconnect(); old.map.remove(); states.delete(stateKey); }
         host.replaceChildren();
         const heading = document.createElement("h3"); heading.className = "weather-map-title";
-        heading.textContent = `${kind === "rainfall" ? "Rainfall total" : "Maximum hourly wind speed"} | ${range}`;
+        heading.textContent = `${labels.title || (kind === "rainfall" ? "Rainfall total" : "Maximum hourly wind speed")} | ${range}`;
         const toolbar = document.createElement("div"); toolbar.className = "weather-map-toolbar";
-        toolbar.textContent = "All accessible stations | Manual station preferred at shared sites";
+        toolbar.textContent = labels.toolbar || "All accessible stations | Manual station preferred at shared sites";
+        let showStationMarkers = true;
+        if (labels.stationMarkerToggle) {
+            const markerToggle = document.createElement("label");
+            const input = document.createElement("input"); input.type = "checkbox"; input.checked = true;
+            input.setAttribute("aria-label", "Show station markers on the rainfall map");
+            markerToggle.append(input, document.createTextNode(" Show station markers"));
+            input.addEventListener("change", () => { showStationMarkers = input.checked; draw(); });
+            toolbar.append(markerToggle);
+        }
         const mapHost = document.createElement("div"); mapHost.className = "weather-geographic-map";
         mapHost.setAttribute("aria-label", `${kind} geographic map`);
         const legend = document.createElement("div"); legend.className = "weather-map-legend";
@@ -112,7 +131,7 @@
         const layer = L.layerGroup().addTo(map);
         const observer = new ResizeObserver(() => {
             map.invalidateSize(); if (mapHost.clientWidth && mapHost.clientHeight) map.fitBounds(bounds, {padding: [20, 20], animate: false});
-        }); observer.observe(mapHost); states.set(kind, {map, observer});
+        }); observer.observe(mapHost); states.set(stateKey, {map, observer});
         function draw() {
             layer.clearLayers(); legend.replaceChildren();
             const chosen = points;
@@ -123,11 +142,15 @@
             if (observed.length) {
                 raster = surface(geo, observed, colors[kind], low, high);
                 L.imageOverlay(raster.canvas.toDataURL(), [[raster.bbox[1], raster.bbox[0]], [raster.bbox[3], raster.bbox[2]]], {opacity: 0.95}).addTo(layer);
-                colors[kind].forEach((color, index) => {
+                if (raster.estimated) colors[kind].forEach((color, index) => {
                     if (low === high && index) return;
                     const item = document.createElement("span"), swatch = document.createElement("i"); swatch.style.background = color;
                     item.append(swatch, document.createTextNode(low === high ? format(low) : `${format(low + (high - low) * index / 5)} - ${format(low + (high - low) * (index + 1) / 5)}`)); legend.append(item);
                 });
+                else {
+                    const item = document.createElement("span"), swatch = document.createElement("i"); swatch.style.background = "#f1f4f0";
+                    item.append(swatch, document.createTextNode("Estimated surface withheld — insufficient station coverage")); legend.append(item);
+                }
             }
             if (located.length > observed.length) {
                 const item = document.createElement("span"), swatch = document.createElement("i"); swatch.style.background = "#a7afb6";
@@ -147,26 +170,29 @@
                 if (!sites.has(key)) sites.set(key, []);
                 sites.get(key).push(point);
             }
-            for (const site of sites.values()) {
-                const coord = location(site[0]);
-                const readings = site.filter(point => numeric(point.value));
-                const average = readings.length ? readings.reduce((sum, point) => sum + point.value, 0) / readings.length : null;
-                const level = high === low ? 0 : Math.min(4, Math.floor((average - low) / (high - low) * 5));
-                const dot = document.createElement("span"); dot.className = "weather-station-dot"; dot.style.background = readings.length ? colors[kind][level] : "#a7afb6";
-                const content = document.createElement("div");
-                for (const point of site) {
-                    const title = document.createElement("strong"); title.textContent = point.name; content.append(title);
-                    for (const text of [`Element: ${point.element}`, `${kind === "rainfall" ? "Rainfall total" : "Maximum hourly wind"}: ${numeric(point.value) ? format(point.value) : "No reading"}`, range]) {
-                        const line = document.createElement("div"); line.textContent = text; content.append(line);
+            if (showStationMarkers) {
+                for (const site of sites.values()) {
+                    const coord = location(site[0]);
+                    const readings = site.filter(point => numeric(point.value));
+                    const average = readings.length ? readings.reduce((sum, point) => sum + point.value, 0) / readings.length : null;
+                    const level = high === low ? 0 : Math.min(4, Math.floor((average - low) / (high - low) * 5));
+                    const dot = document.createElement("span"); dot.className = "weather-station-dot"; dot.style.background = readings.length ? colors[kind][level] : "#a7afb6";
+                    const content = document.createElement("div");
+                    for (const point of site) {
+                        const title = document.createElement("strong"); title.textContent = point.name; content.append(title);
+                        const details = typeof labels.details === "function" ? labels.details(point) : [];
+                        for (const text of [`Element: ${point.element}`, `${labels.value || (kind === "rainfall" ? "Rainfall total" : "Maximum hourly wind")}: ${numeric(point.value) ? format(point.value) : "No reading"}`, range, ...details]) {
+                            const line = document.createElement("div"); line.textContent = text; content.append(line);
+                        }
                     }
+                    const names = site.map(point => point.name).join(" / ");
+                    L.marker([coord[1], coord[0]], {title: names, alt: names,
+                        icon: L.divIcon({className: "weather-station-marker", html: dot, iconSize: [12, 12], iconAnchor: [6, 6]})}).bindPopup(content).addTo(layer);
                 }
-                const names = site.map(point => point.name).join(" / ");
-                L.marker([coord[1], coord[0]], {title: names, alt: names,
-                    icon: L.divIcon({className: "weather-station-marker", html: dot, iconSize: [12, 12], iconAnchor: [6, 6]})}).bindPopup(content).addTo(layer);
             }
             mapHost.dataset.stationCount = String(located.length);
             mapHost.dataset.estimated = String(Boolean(raster?.estimated));
-            const method = raster?.estimated ? "IDW estimated surface within station coverage; co-located values averaged for the surface only." : "Station observations only; at least three non-collinear locations are needed for a surface.";
+            const method = raster?.estimated ? `IDW estimated surface across ${mapScope}; values farther from reporting stations are estimates. Co-located values are averaged for the surface only.` : `${raster?.interpolationReason || "No valid rainfall totals are available for interpolation."} Showing observed station markers only.`;
             notice.textContent = located.length ? `${located.length} stations mapped; ${observed.length} with readings. ${method}${located.length < chosen.length ? ` ${chosen.length - located.length} have missing or invalid coordinates.` : ""}` : `No located ${kind} observations for these filters.${chosen.length ? ` ${chosen.length} have missing or invalid coordinates.` : ""}`;
         }
         draw();
@@ -194,5 +220,70 @@
             if (request !== generation) return;
             for (const kind of ["rainfall", "wind"]) { const host = document.getElementById(`${kind}GeographicMap`); if (host) host.textContent = error.message; }
         }
+    };
+
+    window.renderRainfallRecordMap = async (rows, stations, mode, range) => {
+        const request = ++generation;
+        const host = document.getElementById("rainfallGeographicMap");
+        if (!host) return;
+        try {
+            const geo = await loadBoundaries(); if (request !== generation) return;
+            const registry = new Map(stations.map(station => [String(station.station_code), station]));
+            const rank = category => ({"Principal Station": 0, "Climatic Station": 1, "Rainfall Station": 2,
+                "Automatic Weather station": 3, "Automatic Rain Gauge": 4})[category] ?? 5;
+            const sites = new Map();
+            for (const row of rows) {
+                const station = registry.get(String(row.station_code));
+                if (!station) continue;
+                const key = numeric(station.latitude) && numeric(station.longitude)
+                    ? JSON.stringify([station.latitude, station.longitude, station.altitude]) : row.station_code;
+                const previous = sites.get(key);
+                if (!previous || rank(station.station_category) < rank(previous.station.station_category))
+                    sites.set(key, {station, name: row.station_name || station.station_name,
+                        element: String(row.element), value: row.value});
+            }
+            create(host, geo, [...sites.values()], "rainfall", range, {
+                title: mode === "latest" ? "Latest rainfall reading" : "Accumulated rainfall",
+                value: mode === "latest" ? "Latest rainfall" : "Accumulated rainfall",
+                toolbar: "Recorded rainfall | Manual station preferred at shared sites"
+            });
+        } catch (error) { if (request === generation) host.textContent = error.message; }
+    };
+
+    window.renderAccumulatedRainfallMap = async (host, rows, range, districts = []) => {
+        const request = ++generation;
+        try {
+            const geo = await loadBoundaries(); if (request !== generation) return;
+            const selectedDistrictLabels = [...new Set((districts || []).map(value => String(value).trim()).filter(Boolean))];
+            const selectedDistricts = new Set(selectedDistrictLabels.map(value => value.toLocaleLowerCase()));
+            const mapGeo = selectedDistricts.size ? {
+                type: "FeatureCollection",
+                features: geo.features.filter(feature => selectedDistricts.has(String(feature.properties?.shapeName || "").trim().toLocaleLowerCase()))
+            } : geo;
+            if (!mapGeo.features.length) {
+                host.textContent = "The selected district boundary is not available on the Rwanda map.";
+                return;
+            }
+            const points = rows.map(row => ({
+                station: {latitude: row.latitude, longitude: row.longitude},
+                name: row.station_name, district: row.district, element: "Rainfall",
+                value: row.rainfall_mm, daysReported: row.days_reported
+            }));
+            const mapScope = selectedDistrictLabels.length === 1 ? selectedDistrictLabels[0] :
+                (selectedDistricts.size ? `${selectedDistricts.size} selected districts` : "Rwanda");
+            create(host, mapGeo, points, "rainfall", range, {
+                stateKey: "rainfallReport", title: "Accumulated rainfall", value: "Accumulated rainfall",
+                toolbar: "Filtered station rainfall totals · select a station marker for details",
+                mapScope,
+                stationMarkerToggle: true,
+                details: point => [`District: ${point.district}`, `Report days: ${point.daysReported}`]
+            });
+        } catch (error) { if (request === generation) host.textContent = error.message; }
+    };
+
+    window.clearAccumulatedRainfallMap = () => {
+        const state = states.get("rainfallReport");
+        if (!state) return;
+        state.observer.disconnect(); state.map.remove(); states.delete("rainfallReport");
     };
 })();

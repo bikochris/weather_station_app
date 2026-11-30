@@ -103,6 +103,64 @@ class UploadApiTests(unittest.TestCase):
         self.storage_patch.stop()
         self.storage.cleanup()
 
+    @patch("backend.main.ensure_application_tables")
+    @patch("backend.main.get_connection")
+    def test_filter_options_include_element_station_eligibility(self, connect, _ensure):
+        cursor = connect.return_value.cursor.return_value
+        cursor.fetchall.side_effect = [
+            [dict(station_id=1, station_code="MANUAL", station_name="Manual", district="North",
+                  station_category="Principal Station", status="Operational"),
+             dict(station_id=2, station_code="AWS", station_name="Automatic", district="South",
+                  station_category="Automatic Weather station", status="Operational")],
+            [dict(instrument_name="Thermometer", parameters_taken="Temperature", element_ids='["101"]'),
+             dict(instrument_name="AWS sensor", parameters_taken="Voltage", element_ids='["1081"]')],
+            [],
+            [dict(station_code="MANUAL", station_category="Principal Station", element_ids='["101"]'),
+             dict(station_code="AWS", station_category="Automatic Weather station", element_ids='["1081"]')],
+            [],
+        ]
+        response = self.client.get("/performance-upload/filter-options")
+        self.assertEqual(response.status_code, 200, response.text)
+        elements = {row["element_id"]: row for row in response.json()["elements"]}
+        self.assertEqual(elements["101"]["station_codes"], ["MANUAL"])
+        self.assertEqual(elements["1081"]["station_codes"], ["AWS"])
+        self.assertEqual(elements["1081"]["station_categories"], ["Automatic Weather station"])
+
+    @patch("backend.main.get_connection")
+    def test_preview_reports_recognized_ids_without_saving_upload(self, connect):
+        cursor = connect.return_value.cursor.return_value
+        cursor.fetchall.side_effect = [
+            [dict(station_id=1, station_code="A", station_name="Alpha", district="North",
+                  station_category="Principal Station", status="Operational")],
+            [dict(instrument_name="Thermometer", parameters_taken="Temperature", element_ids='["101"]')],
+            [], [dict(station_code="A", station_category="Principal Station", element_ids='["101"]')], [],
+        ]
+        response = self.client.post("/performance-upload/preview?filename=preview.csv", content=
+            b"station_id,element_id,element_name,date_time,value,qc_status\nA,101,Temperature,01/10/2026 08:00,22,passed\n")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["stations"][0]["station_name"], "Alpha")
+        self.assertEqual(response.json()["elements"][0]["element_name"], "Temperature")
+        self.assertTrue(response.json()["can_confirm"])
+        self.assertEqual(response.json()["row_count"], 1)
+        self.assertFalse(any("INSERT INTO data_upload_runs" in call.args[0] for call in cursor.execute.call_args_list))
+        self.assertEqual(list(Path(self.storage.name).iterdir()), [])
+
+    @patch("backend.main.get_connection")
+    def test_preview_warnings_do_not_block_a_valid_source_upload(self, connect):
+        cursor = connect.return_value.cursor.return_value
+        cursor.fetchall.side_effect = [
+            [dict(station_id=1, station_code="A", station_name="Alpha", district="North",
+                  station_category="Principal Station", status="Operational")],
+            [dict(instrument_name="Thermometer", parameters_taken="Temperature", element_ids='["101"]')],
+            [], [dict(station_code="A", station_category="Principal Station", element_ids='["101"]')], [],
+        ]
+        response = self.client.post("/performance-upload/preview?filename=warnings.csv", content=
+            b"station_id,element_id,element_name,date_time,value\nA,999,Unknown,01/10/2026 08:00,22\n")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["elements"][0]["recognized"])
+        self.assertTrue(response.json()["can_confirm"])
+        self.assertTrue(response.json()["warnings"])
+
     @patch("backend.main.get_connection")
     def test_rejected_upload_logs_the_actual_validation_reason(self, connect):
         with self.assertLogs("uvicorn.error", level="WARNING") as logs:

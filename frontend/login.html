@@ -3,17 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign in | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Sign in | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261022weatherremoved">
 </head>
 <body class="auth-page">
     <main class="auth-shell">
         <section class="auth-panel">
-            <p class="eyebrow">Station Operations</p>
+            <img class="auth-logo" src="assets/meteo-logos.png" alt="Rwanda Meteorology">
+            <p class="auth-brand">Weather Stations Management System</p>
 
             <div id="loginSection" hidden>
                 <h1>Sign in</h1>
-                <p class="muted">Use your assigned application account.</p>
+                <p class="muted">Welcome back. Sign in to manage the station network.</p>
                 <form id="loginForm" class="auth-form">
                     <div class="field">
                         <label for="loginUsername">Username</label>
@@ -21,9 +22,13 @@
                     </div>
                     <div class="field">
                         <label for="loginPassword">Password</label>
-                        <input type="password" id="loginPassword" autocomplete="current-password" minlength="8" required>
+                        <div class="auth-password-control">
+                            <input type="password" id="loginPassword" autocomplete="current-password" minlength="8" required>
+                            <button type="button" id="toggleLoginPassword" class="auth-password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                        </div>
+                        <small id="capsLockNotice" class="auth-caps-notice" hidden>Caps Lock is on</small>
                     </div>
-                    <button type="submit">Sign in</button>
+                    <button id="loginSubmit" type="submit"><span class="auth-submit-label">Sign in</span><span class="auth-submit-spinner" aria-hidden="true"></span></button>
                     <p id="loginMessage" class="message" aria-live="polite"></p>
                 </form>
             </div>
@@ -75,9 +80,8 @@
             </div>
         </section>
     </main>
-
     <script src="js/config.js"></script>
     <script src="js/api.js?v=20261014dataupload"></script>
-    <script src="js/auth.js?v=20261012panels"></script>
+    <script src="js/auth.js?v=20261022auth"></script>
 </body>
 </html>

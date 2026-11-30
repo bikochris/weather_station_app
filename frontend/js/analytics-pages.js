@@ -2,7 +2,7 @@ const analyticsPage = location.pathname.split("/").pop();
 let analyticsStations = [];
 let analyticsRows = [];
 let analyticsCategories = [];
-let editingDataCount = null;
+let dataCountSeries = {monthly: {}, quarterly: {}, yearly: {}};
 
 function metric(id, value) {
     document.getElementById(id).textContent = Number(value || 0).toLocaleString();
@@ -69,9 +69,16 @@ function formatFiscalQuarter(period) {
 function renderDataCountChart(id, values, emptyMessage, labelFor = value => value) {
     const chart = document.getElementById(id);
     chart.replaceChildren();
-    const max = Math.max(1, ...Object.values(values));
-    Object.entries(values).sort((a, b) => a[0].localeCompare(b[0]))
-        .forEach(([name, value]) => {
+    const entries = Object.entries(values).sort((a, b) => a[0].localeCompare(b[0]));
+    if (!entries.length) {
+        chart.textContent = emptyMessage;
+        return;
+    }
+    const chartType = document.getElementById("dataChartType")?.value || "horizontal";
+    chart.className = `horizontal-chart data-chart data-chart-${chartType}`;
+    const max = Math.max(1, ...entries.map(([, value]) => value));
+    if (chartType === "horizontal") {
+        entries.forEach(([name, value]) => {
             const row = document.createElement("div"); row.className = "horizontal-bar-row";
             const label = document.createElement("span"); label.textContent = labelFor(name);
             const track = document.createElement("div"); track.className = "horizontal-bar-track";
@@ -80,7 +87,83 @@ function renderDataCountChart(id, values, emptyMessage, labelFor = value => valu
             const count = document.createElement("strong"); count.textContent = value.toLocaleString();
             row.append(label, track, count); chart.append(row);
         });
-    if (!chart.childElementCount) chart.textContent = emptyMessage;
+        return;
+    }
+    if (chartType === "columns") {
+        const columns = document.createElement("div");
+        columns.className = "data-column-chart";
+        entries.forEach(([name, value]) => {
+            const column = document.createElement("div"); column.className = "data-column";
+            const count = document.createElement("strong"); count.textContent = value.toLocaleString();
+            const track = document.createElement("div"); track.className = "data-column-track";
+            const bar = document.createElement("div"); bar.className = "data-column-fill";
+            bar.style.height = `${Math.max(2, value * 100 / max)}%`;
+            bar.title = `${labelFor(name)}: ${value.toLocaleString()}`;
+            track.append(bar);
+            const label = document.createElement("span"); label.textContent = labelFor(name);
+            column.append(count, track, label); columns.append(column);
+        });
+        chart.append(columns);
+        return;
+    }
+    renderDataTrendChart(chart, entries, max, chartType, labelFor);
+}
+
+function renderDataTrendChart(chart, entries, max, chartType, labelFor) {
+    const width = Math.max(480, entries.length * 125);
+    const height = 260;
+    const padding = {top: 22, right: 20, bottom: 28, left: 20};
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+    const pointAt = (index, value) => ({
+        x: padding.left + (entries.length === 1 ? plotWidth / 2 : index * plotWidth / (entries.length - 1)),
+        y: padding.top + plotHeight - (value / max) * plotHeight
+    });
+    const points = entries.map(([name, value], index) => ({name, value, ...pointAt(index, value)}));
+    const trend = document.createElement("div"); trend.className = "data-trend-chart";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "data-trend-svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${chartType === "area" ? "Area" : "Line"} chart of data counts`);
+    [0.25, 0.5, 0.75, 1].forEach((ratio) => {
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        const y = padding.top + plotHeight - ratio * plotHeight;
+        line.setAttribute("x1", padding.left); line.setAttribute("x2", width - padding.right);
+        line.setAttribute("y1", y); line.setAttribute("y2", y); line.setAttribute("class", "data-trend-grid");
+        svg.append(line);
+    });
+    const pointList = points.map(point => `${point.x},${point.y}`).join(" ");
+    if (chartType === "area") {
+        const area = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+        area.setAttribute("points", `${padding.left},${padding.top + plotHeight} ${pointList} ${width - padding.right},${padding.top + plotHeight}`);
+        area.setAttribute("class", "data-trend-area");
+        svg.append(area);
+    }
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("points", pointList); line.setAttribute("class", "data-trend-line");
+    svg.append(line);
+    points.forEach((point) => {
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", point.x); circle.setAttribute("cy", point.y); circle.setAttribute("r", "4");
+        circle.setAttribute("class", "data-trend-point");
+        const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+        title.textContent = `${labelFor(point.name)}: ${point.value.toLocaleString()}`;
+        circle.append(title); svg.append(circle);
+    });
+    const labels = document.createElement("div"); labels.className = "data-trend-labels";
+    points.forEach((point) => {
+        const label = document.createElement("span");
+        label.textContent = `${labelFor(point.name)} · ${point.value.toLocaleString()}`;
+        labels.append(label);
+    });
+    trend.append(svg, labels); chart.append(trend);
+}
+
+function renderDataCountCharts() {
+    renderDataCountChart("dataCountMonthChart", dataCountSeries.monthly, "No monthly counts in this period.", formatDataMonth);
+    renderDataCountChart("dataCountQuarterChart", dataCountSeries.quarterly, "No fiscal-quarter counts in this period.", formatFiscalQuarter);
+    renderDataCountChart("dataCountYearChart", dataCountSeries.yearly, "No fiscal-year counts in this period.", year => `FY ${year}`);
 }
 
 function renderDataPeriods(id, values, labelFor = value => value) {
@@ -95,79 +178,52 @@ function renderDataPeriods(id, values, labelFor = value => value) {
     if (!container.childElementCount) container.textContent = "No records";
 }
 
-function resetDataCountForm() {
-    editingDataCount = null;
-    document.querySelectorAll("#entryCategoryOptions input").forEach(input => { input.checked = false; });
-    document.getElementById("entryCount").value = "";
-    document.getElementById("entryNotes").value = "";
-    document.getElementById("cancelCountEdit").hidden = true;
-}
-
 async function loadDataCounts() {
     const body = document.getElementById("dataCountRows");
+    const message = document.getElementById("dataCountMessage");
+    message.textContent = "Loading data counts..."; message.hidden = false;
     try {
         const categories = [...document.querySelectorAll("#filterCategoryOptions input:checked")].map(input => input.value);
-        const result = await jsonRequest(`/data-counts?${new URLSearchParams(Object.entries({
+        const query = new URLSearchParams(Object.entries({
             station_categories: categories.join("|"),
             month_from: document.getElementById("monthFrom").value,
             month_to: document.getElementById("monthTo").value
-        }).filter(([, value]) => value))}`);
-        analyticsRows = result.items;
-        metric("metricRecords", result.summary.records);
-        metric("metricCategories", result.summary.categories);
-        metric("metricEntries", result.summary.entries);
-        renderDataPeriods("dataMonths", result.summary.by_month, formatDataMonth);
-        renderDataPeriods("dataFiscalYears", result.summary.by_fiscal_year, year => `FY ${year}`);
-        renderDataPeriods("dataFiscalQuarters", result.summary.by_fiscal_quarter, formatFiscalQuarter);
-        renderDataCountChart("dataCountMonthChart", result.summary.by_month, "No monthly counts in this period.", formatDataMonth);
-        renderDataCountChart("dataCountQuarterChart", result.summary.by_fiscal_quarter, "No fiscal-quarter counts in this period.", formatFiscalQuarter);
-        renderDataCountChart("dataCountYearChart", result.summary.by_fiscal_year, "No fiscal-year counts in this period.", year => `FY ${year}`);
+        }).filter(([, value]) => value));
+        const uploaded = await jsonRequest(`/observation-analysis/data-counts?${query}`);
+        analyticsRows = uploaded.items.sort((a, b) =>
+            b.record_month.localeCompare(a.record_month) || a.station_category.localeCompare(b.station_category));
+        const byMonth = {}, byFiscalYear = {}, byFiscalQuarter = {};
+        for (const item of analyticsRows) {
+            const [year, month] = item.record_month.split("-").map(Number);
+            const firstYear = month >= 7 ? year : year - 1;
+            const fiscalYear = `${firstYear}/${firstYear + 1}`;
+            const fiscalQuarter = `${fiscalYear} Q${Math.floor((month + 5) % 12 / 3) + 1}`;
+            for (const [totals, key] of [[byMonth, item.record_month], [byFiscalYear, fiscalYear], [byFiscalQuarter, fiscalQuarter]])
+                totals[key] = (totals[key] || 0) + item.record_count;
+        }
+        metric("metricRecords", analyticsRows.reduce((sum, item) => sum + item.record_count, 0));
+        metric("metricUploadedRecords", analyticsRows.filter(item => item.entry_type === "uploaded")
+            .reduce((sum, item) => sum + item.record_count, 0));
+        metric("metricManualRecords", analyticsRows.filter(item => item.entry_type === "manual")
+            .reduce((sum, item) => sum + item.record_count, 0));
+        metric("metricCategories", new Set(analyticsRows.flatMap(item => item.station_categories)).size);
+        metric("metricEntries", analyticsRows.length);
+        renderDataPeriods("dataMonths", byMonth, formatDataMonth);
+        renderDataPeriods("dataFiscalYears", byFiscalYear, year => `FY ${year}`);
+        renderDataPeriods("dataFiscalQuarters", byFiscalQuarter, formatFiscalQuarter);
+        dataCountSeries = {monthly: byMonth, quarterly: byFiscalQuarter, yearly: byFiscalYear};
+        renderDataCountCharts();
+        message.textContent = (uploaded.warnings || []).join(" "); message.hidden = !message.textContent;
         body.replaceChildren();
-        if (!analyticsRows.length) cell(body.insertRow(), "No monthly counts in this selection.").colSpan = 7;
+        if (!analyticsRows.length) cell(body.insertRow(), "No uploaded or manual observation counts in this selection.").colSpan = 4;
         for (const item of analyticsRows) {
             const row = body.insertRow();
             cell(row, item.record_month);
             cell(row, item.station_category);
-            cell(row, item.record_count);
-            cell(row, item.notes);
-            cell(row, item.recorded_by_username);
-            cell(row, item.updated_at);
-            if (document.getElementById("countActionsHeader").hidden) continue;
-            const actions = cell(row, "");
-            actions.textContent = "";
-            const edit = document.createElement("button");
-            edit.className = "secondary-button";
-            edit.textContent = "Edit";
-            edit.onclick = () => {
-                editingDataCount = item;
-                document.querySelectorAll("#entryCategoryOptions input").forEach(input => {
-                    input.checked = item.station_categories.includes(input.value);
-                });
-                document.getElementById("entryMonth").value = item.record_month;
-                document.getElementById("entryCount").value = item.record_count;
-                document.getElementById("entryNotes").value = item.notes || "";
-                document.getElementById("cancelCountEdit").hidden = false;
-                revealPagePanel(document.getElementById("dataCountEditor"), {behavior: "smooth"});
-            };
-            const remove = document.createElement("button");
-            remove.className = "danger-button";
-            remove.textContent = "Delete";
-            remove.onclick = async () => {
-                if (!confirm("Delete this monthly data count?")) return;
-                try {
-                    const path = item.entry_type === "combined" ? `/data-counts/combined/${item.data_count_id}` : `/data-counts/${item.data_count_id}`;
-                    await jsonRequest(path, {method: "DELETE"});
-                    if (editingDataCount?.data_count_id === item.data_count_id && editingDataCount?.entry_type === item.entry_type) resetDataCountForm();
-                    await loadDataCounts();
-                }
-                catch (error) { alert(error.message); }
-            };
-            actions.append(edit, remove);
+            cell(row, item.entry_type === "manual" ? "Manual historical count" : "Uploaded observations");
+            cell(row, Number(item.record_count).toLocaleString());
         }
-        attachRecordHistoryRows(body, item => item.entry_type === "combined"
-            ? "combined_data_counts" : "category_data_counts", analyticsRows,
-            item => item.data_count_id);
-    } catch (error) { showError("dataCountRows", 7, error); }
+    } catch (error) { message.textContent = error.message; message.hidden = false; showError("dataCountRows", 4, error); }
 }
 
 async function loadInstrumentSummary() {
@@ -327,72 +383,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     initializeShell();
     if (!await requireSession()) return;
     try {
-        analyticsStations = await jsonRequest("/stations");
         if (analyticsPage !== "data-counts.html") {
+            analyticsStations = await jsonRequest("/stations");
             fillDistricts("filterDistrict");
             fillStations("filterStation");
             document.getElementById("filterDistrict").onchange = () =>
                 fillStations("filterStation", document.getElementById("filterDistrict").value);
         }
         if (analyticsPage === "data-counts.html") {
-            const writer = isITUser() || DATA_OPERATIONS_ROLES.has(currentUser.department);
-            document.getElementById("dataCountEditor").hidden = !writer;
-            document.getElementById("countActionsHeader").hidden = !writer;
             analyticsCategories = (await jsonRequest("/station-categories")).map(category => category.name);
             analyticsCategories.forEach(category => {
-                const entryLabel = document.createElement("label");
-                const entryInput = document.createElement("input"); entryInput.type = "checkbox"; entryInput.value = category;
-                entryLabel.append(entryInput, document.createTextNode(category));
-                document.getElementById("entryCategoryOptions").append(entryLabel);
                 const label = document.createElement("label");
                 const input = document.createElement("input"); input.type = "checkbox"; input.value = category;
                 input.onchange = () => {
                     const selected = document.querySelectorAll("#filterCategoryOptions input:checked").length;
-                    document.getElementById("filterCategorySummary").textContent = selected ? `${selected} categories selected` : "All categories";
+                    document.getElementById("filterCategorySummary").textContent = selected ?
+                        selected === 1 ? document.querySelector("#filterCategoryOptions input:checked").value : `${selected} categories selected`
+                        : "All categories";
                 };
                 label.append(input, document.createTextNode(category));
                 document.getElementById("filterCategoryOptions").append(label);
             });
-            document.getElementById("cancelCountEdit").onclick = resetDataCountForm;
-            document.getElementById("entryMonth").value = new Date().toISOString().slice(0, 7);
-            document.getElementById("dataCountForm").onsubmit = async event => {
-                event.preventDefault();
-                const message = document.getElementById("entryMessage");
-                try {
-                    const categories = [...document.querySelectorAll("#entryCategoryOptions input:checked")].map(input => input.value);
-                    if (!categories.length) throw new Error("Select at least one station category.");
-                    const entry = {record_month: document.getElementById("entryMonth").value,
-                        record_count: Number(document.getElementById("entryCount").value),
-                        notes: document.getElementById("entryNotes").value.trim() || null};
-                    if (editingDataCount?.entry_type === "single" &&
-                        (categories.length !== 1 || categories[0] !== editingDataCount.station_category ||
-                         entry.record_month !== editingDataCount.record_month))
-                        throw new Error("To change a single-category entry's month or categories, delete it and create a new count.");
-                    const combined = categories.length > 1;
-                    const path = combined
-                        ? (editingDataCount?.entry_type === "combined" ? `/data-counts/combined/${editingDataCount.data_count_id}` : "/data-counts/combined")
-                        : "/data-counts";
-                    if (editingDataCount?.entry_type === "combined" && !combined)
-                        throw new Error("To make this a single-category entry, delete it and create a new count.");
-                    let requiresEditReason = Boolean(editingDataCount);
-                    if (!combined && !requiresEditReason) {
-                        const existing = await jsonRequest(`/data-counts?${new URLSearchParams({
-                            month_from: entry.record_month, month_to: entry.record_month
-                        })}`);
-                        requiresEditReason = existing.items.some(item =>
-                            item.entry_type === "single" && item.station_category === categories[0]
-                                && item.record_month === entry.record_month);
-                    }
-                    const result = await jsonRequest(path, {method: editingDataCount?.entry_type === "combined" ? "PUT" : "POST",
-                        requiresEditReason,
-                        headers: {"Content-Type": "application/json"},
-                        body: JSON.stringify(combined ? {...entry, station_categories: categories} : {...entry, station_category: categories[0]})});
-                    message.textContent = `Count saved: ${entry.record_count.toLocaleString()} record${entry.record_count === 1 ? "" : "s"} for ${categories.join(" + ")}.`;
-                    resetDataCountForm();
-                    await loadDataCounts();
-                } catch (error) { message.textContent = error.message; }
-            };
             document.getElementById("applyFilters").onclick = loadDataCounts;
+            document.getElementById("dataChartType").addEventListener("change", renderDataCountCharts);
             await loadDataCounts();
         } else if (analyticsPage === "instrument-status-summary.html") {
             const header = document.querySelector("thead tr");

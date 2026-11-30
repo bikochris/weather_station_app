@@ -23,14 +23,14 @@ async function run() {
     try {
         browser = await chromium.launch({channel: "chrome", headless: true});
         const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
-        const errors = [], requests = [], csvQueries = [], mapQueries = [];
+        const errors = [], requests = [], csvQueries = [], mapQueries = [], rainfallQueries = [];
         let fail = false, empty = false, optionsFail = false, argOnly = false, nullOnly = false, positiveOnly = false;
         const pairs = [
             {id: "ARG", label: "Alpha rain gauge", manual_code: "R", automatic_code: "RA", manual_category: "Rainfall Station", automatic_category: "Automatic Rain Gauge", comparison_ids: ["rainfall"]},
             {id: "CLIM", label: "Climatic site", manual_code: "C", automatic_code: "CA", manual_category: "Climatic Station", automatic_category: "Automatic Weather station"},
             {id: "PRINCIPAL", label: "Principal site", manual_code: "P", automatic_code: "PA", manual_name: "Principal Manual Station", automatic_name: "Principal Automatic Weather Station", manual_category: "Principal Station", automatic_category: "Automatic Weather station", comparison_ids: ["temperature", "humidity", "wind_speed"]}
         ];
-        const stations = Array.from({length: 323}, (_, index) => ({station_code: `S${index}`, station_name: `Station ${index}`, station_category: "Automatic Weather station"}));
+        const stations = Array.from({length: 323}, (_, index) => ({station_code: `S${index}`, station_name: `Station ${index}`, district: "Test District", station_category: "Automatic Weather station", latitude: index === 0 ? -1.9 : null, longitude: index === 0 ? 29.8 : null}));
         const rules = [{id: "temperature", label: "Air temperature", manual_element: "101", automatic_element: "1012", method: "hourly"}, {id: "humidity", label: "Humidity", manual_element: "105", automatic_element: "1022", method: "hourly"}, {id: "rainfall", label: "Rainfall", manual_element: "5", automatic_element: "1107", method: "sum"}, {id: "wind_speed", label: "Wind speed", unit: "knots", method: "hourly"}];
         const time = "2026-10-01T08:00:00";
         const defaultDates = {start: time, end: "2026-10-05T00:00:00", start_day: "2026-10-01", end_day: "2026-10-04"};
@@ -50,6 +50,14 @@ async function run() {
                 return route.fulfill({json: {...defaultDates, stations, daily_rows: [], series: [], warnings: []}});
             }
             if (query.format === "csv") { csvQueries.push(query); return route.fulfill({body: "station,value\nS0,0", contentType: "text/csv"}); }
+            if (url.pathname.endsWith('/rainfall-records')) {
+                rainfallQueries.push(query);
+                const rows = query.mode === 'accumulation'
+                    ? [{station_code:'S0',station_name:'Station 0',element:'1107',time:`${query.start} 00:00`,value:5.4,count:2}]
+                    : [{station_code:'S0',station_name:'Station 0',element:'1107',time:'2026-10-02 08:00',value:0,count:1},
+                       {station_code:'MAN',station_name:'Manual',element:'5',time:'2026-10-01 08:00',value:5.4,count:1}];
+                return route.fulfill({json:{rows:query.station_code ? rows.filter(row => row.station_code===query.station_code) : rows,mode:query.mode,warnings:[]}});
+            }
             requests.push(query);
             await new Promise(resolve => setTimeout(resolve, 120));
             if (fail) return route.fulfill({status: 422, json: {detail: "Too many result rows; narrow the range"}});
@@ -69,11 +77,11 @@ async function run() {
                 if (positiveOnly) for (const point of series) { if (point.manual !== null) point.manual += 20; if (point.automatic !== null) point.automatic += 20; }
                 return route.fulfill({json: {...defaultDates, rows, series, summary: {paired: 72, missing: 1, bias: 0, mae: 0.70417, rmse: 1}, per_parameter: parameters.map(parameter => ({parameter, paired: 72, mae: 0.70417, r_squared: 0.875})), roses: {manual: {bins: Array(16).fill(2), calm: 1, total: 33}, automatic: {bins: Array(16).fill(4), calm: 2, total: 66}}, warnings: []}});
             }
-            const daily = [{station_code: "S0", station_name: "Station 0", element: "1107", time, value: 134.2, automatic_count: 10, expected_automatic: 144, complete: false, partial_day: true, trusted_value: 62.2}, {station_code: "MAN", station_name: "Manual", element: "5", time, value: 5.4, manual_count: 1, automatic_count: 0, expected_automatic: 0, complete: true, trusted_value: 5.4}];
+            const daily = [{station_code: "S0", station_name: "Station 0", district: "Test District", element: "1107", time, value: 134.2, automatic_count: 10, expected_automatic: 144, availability_percent: 100 * 10 / 144, complete: false, partial_day: true, trusted_value: 62.2}, {station_code: "MAN", station_name: "Manual", district: "Manual District", element: "5", time, value: 5.4, manual_count: 1, automatic_count: 0, expected_automatic: 0, availability_percent: 100, complete: true, trusted_value: 5.4}];
             const series = stations.flatMap(station => [{...station, element: "1107", time, rainfall: 0, wind: null}, {...station, element: "196", time, rainfall: null, wind: 5.1}]);
             series.push({...stations[0], element: "1107", time: "2026-10-02T08:00:00", rainfall: -1.5, wind: null},
                 {...stations[0], element: "196", time: "2026-10-02T08:00:00", rainfall: null, wind: 7.5});
-            return route.fulfill({json: {...defaultDates, rain_rows: [{...daily[0], value: 0}], daily_rows: daily, daily_max: daily, wind_max: [{...daily[0], value: 5.1}], series, summary: {rain_records: 1, max_daily_rainfall: 134.2, max_wind: 5.1}, warnings: []}});
+            return route.fulfill({json: {...defaultDates, rain_rows: [{...daily[0], value: 0}], daily_rows: daily, daily_max: daily, wind_max: [{...daily[0], value: 5.1, availability_percent: 25}], series, summary: {rain_records: 1, max_daily_rainfall: 134.2, max_wind: 5.1}, warnings: []}});
         });
         const ready = () => page.waitForFunction(() => document.querySelector("#analysisMessage").textContent === "" && !document.querySelector("#analysisCsv").disabled);
         const reveal = id => page.evaluate(id => {
@@ -86,6 +94,7 @@ async function run() {
                 await page.waitForTimeout(180);
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name}: horizontal page overflow at ${width}`);
                 assert.equal(await page.locator(".dashboard-sidebar").isVisible(), true);
+                if (name !== 'rainfall-wind') {
                 const pixels = await page.locator(".analysis-grouped-charts canvas").evaluateAll(canvases => canvases.map(canvas => {
                     const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
                     let colored = 0; for (let index = 0; index < data.length; index += 4) if (data[index + 3] && Math.max(data[index], data[index + 1], data[index + 2]) - Math.min(data[index], data[index + 1], data[index + 2]) > 40) colored++;
@@ -97,6 +106,7 @@ async function run() {
                     const name = label.querySelector(".analysis-track-name").getBoundingClientRect();
                     return box.width === 16 && box.height === 16 && name.width > 50 && name.right <= label.getBoundingClientRect().right + 1;
                 })), "Legend checkboxes and names fit their rows");
+                }
                 await page.evaluate(() => window.scrollTo(0, 0));
                 await page.screenshot({path: path.join(screenshots, `${name}-${width}.png`), fullPage: true});
             }
@@ -228,7 +238,7 @@ async function run() {
         assert.equal(mapQueries.at(-1).station_code, undefined);
         assert.equal(mapQueries.at(-1).start, '2026-10-01');
         assert.equal(mapQueries.at(-1).end, '2026-10-04');
-        assert.equal(await page.locator("[data-metric=max_daily_rainfall]").innerText(), "134.2");
+        assert.equal(await page.locator("[data-metric=max_daily_rainfall]").innerText(), "134.2 mm");
         await reveal("rainfallHeatmap"); await reveal("windHeatmap");
         assert.equal(await page.locator('#rainfallHeatmap tbody tr').count(), 20);
         assert.equal(await page.locator('#windHeatmap tbody tr').count(), 20);
@@ -243,15 +253,35 @@ async function run() {
         assert.match(await page.locator('#rainfallHeatmap .heatmap-pager').first().innerText(), /Stations 21-40 of 323/);
         await page.getByRole('button', {name: 'rainfall: Previous stations', exact: true}).click();
         assert.equal(await page.locator("#chartSeriesChoice").count(), 0);
-        assert.equal(await page.locator(".analysis-grouped-charts canvas").count(), 2);
-        assert.equal(await page.locator('[data-chart-kind="nonwind"] canvas').count(), 1);
-        const beforeChartChange = requests.length;
-        assert.equal(await page.locator("#chartSeriesSearch").count(), 0);
-        assert.equal(await page.locator(".analysis-track-legend input").count(), 646);
-        assert.equal(requests.length, beforeChartChange, "Chart selection must not refetch");
-        await reveal("dailyObservationRows");
-        assert.deepEqual(await page.locator("#dailyObservationRows tr").nth(1).locator("td").allTextContents(), ["MAN - Manual", "5", "2026-10-01", "5.4", "1"]);
-        await reveal("dailyRows"); assert.match(await page.locator("#dailyRows").innerText(), /134.2.*10/s);
+        assert.equal(await page.locator('#rainfallChart, #windChart, .analysis-grouped-charts canvas').count(), 0);
+        assert.equal(await page.locator('#rainfallRecordMode').inputValue(), 'latest');
+        assert.equal(rainfallQueries.at(-1).station_code, 'S0');
+        assert.deepEqual(await page.locator('#rainRows tr').first().locator('td').allTextContents(), ['Station 0', 'Test District', '1107', '2026-10-02 08:00', '0', '1']);
+        await reveal('rainfallRecordMode');
+        await page.selectOption('#rainfallRecordMode', 'accumulation');
+        await page.waitForFunction(() => document.querySelector('#rainfallRecordMessage').textContent === '' && !document.querySelector('#analysisCsv').disabled);
+        assert.equal(await page.inputValue('#rainfallStart'), '2026-10-01');
+        assert.equal(await page.inputValue('#rainfallEnd'), '2026-10-04');
+        assert.equal(rainfallQueries.at(-1).mode, 'accumulation');
+        await page.fill('#rainfallStart', '2026-10-02'); await page.fill('#rainfallEnd', '2026-10-03');
+        await page.click('#applyRainfallRecords');
+        await page.waitForFunction(() => document.querySelector('#rainfallRecordCaption').textContent.includes('2026-10-02 through 2026-10-03'));
+        assert.equal(rainfallQueries.at(-1).start, '2026-10-02');
+        assert.equal(rainfallQueries.at(-1).end, '2026-10-03');
+        assert.match(await page.locator('#rainRows').innerText(), /5.4.*2/s);
+        await page.selectOption('#rainfallRecordMode', 'latest');
+        await page.waitForFunction(() => document.querySelector('#rainfallRecordCaption').textContent.startsWith('Latest'));
+        assert.equal(await page.locator('#rainRows tr').first().locator('td').nth(4).innerText(), '0');
+        await reveal('rainfallRecordMapToggle'); await page.check('#rainfallRecordMapToggle');
+        await page.waitForFunction(() => document.querySelector('#rainfallGeographicMap .weather-map-title')?.textContent.includes('Latest rainfall reading'));
+        assert.match(await page.locator('#rainfallGeographicMap .weather-map-title').innerText(), /Latest available reading/);
+        await page.uncheck('#rainfallRecordMapToggle');
+        const rainfallDownload = page.waitForEvent('download'); await page.click('#analysisCsv'); await rainfallDownload;
+        assert.equal(csvQueries.at(-1).mode, 'latest'); assert.equal(csvQueries.at(-1).station_code, 'S0');
+        assert.equal(csvQueries.at(-1).start, undefined);
+        assert.equal(await page.locator('#dailyObservationRows').count(), 0);
+        await reveal("dailyRows"); assert.match(await page.locator("#dailyRows").innerText(), /Station 0.*Test District.*134.2.*6.94%/s);
+        await reveal('windRows'); assert.match(await page.locator('#windRows').innerText(), /Station 0.*Test District.*25%/s);
         await screenshotsAndPixels("rainfall-wind");
         const beforeHeatmapPaging = requests.length;
         await page.evaluate(() => {
@@ -323,6 +353,18 @@ async function run() {
         }
         await page.evaluate(async () => { await window.renderMonitoringMaps({}, {}); });
         assert.equal(await page.locator('.weather-geographic-map').count(), 0);
+        await page.evaluate(() => { const district = document.getElementById('districtFilter'); district.value = 'Test District'; district.dispatchEvent(new Event('change', {bubbles: true})); });
+        assert.deepEqual(await page.locator('#categoryFilter option').evaluateAll(nodes => nodes.map(node => node.value)), ['', 'Automatic Weather station']);
+        await page.evaluate(() => { const category = document.getElementById('categoryFilter'); category.value = 'Automatic Weather station'; category.dispatchEvent(new Event('change', {bubbles: true})); });
+        await page.locator('.observation-saved-views input').fill('Test district');
+        await page.getByRole('button', {name: 'Save view'}).click();
+        await page.click('#resetAnalysis'); await ready();
+        await page.locator('.observation-saved-views select').selectOption('Test district'); await ready();
+        assert.equal(await page.locator('#districtFilter').evaluate(node => node.value), 'Test District');
+        await page.goto(`${base}/app/manual-automatic.html`);
+        await page.waitForFunction(() => document.querySelector('#districtFilter')?.value === 'Test District');
+        assert.equal(await page.locator('#categoryFilter').evaluate(node => node.value), 'Automatic Weather station');
+        await page.evaluate(() => window.observationWorkspace.clearState());
         optionsFail = true; await page.goto(`${base}/app/manual-automatic.html`); await page.waitForSelector("#retryOptions:visible");
         optionsFail = false; argOnly = true; await page.click("#retryOptions"); await ready(); assert.equal(requests.at(-1).comparison_id, "rainfall");
         assert.deepEqual(errors, []);

@@ -1,9 +1,114 @@
 let suspectedDataRecords = [];
 let finalReviewRecords = [];
+let qcStations = [];
+let qcDistrictCounts = {};
+let qcDistrictCountsMessage = "";
+let qcMeasurementRequest = 0;
 const suspectedDataCollection = createCollectionState("reported_at", "desc");
+const qcWorkspace = window.observationWorkspace;
+
+function stationMeasurementsFromInstruments(instruments) {
+    const measurements = new Map();
+    instruments.forEach(instrument => {
+        const names = String(instrument.parameters_taken || "").split("|").map(name => name.trim());
+        (instrument.element_ids || []).forEach((elementId, index) => {
+            const name = names[index];
+            if (name) measurements.set(String(elementId), name);
+        });
+    });
+    return [...measurements].sort(([leftId, leftName], [rightId, rightName]) =>
+        leftName.localeCompare(rightName) || leftId.localeCompare(rightId, undefined, {numeric: true}));
+}
+
+async function updateQcMeasurements() {
+    const stationId = document.getElementById("stationId").value;
+    const select = document.getElementById("issue");
+    const request = ++qcMeasurementRequest;
+    select.disabled = true;
+    select.replaceChildren(new Option(stationId ? "Loading measurements..." : "Select a station first", ""));
+    if (!stationId) return;
+    try {
+        const response = await apiFetch(`/station-instruments?station_id=${encodeURIComponent(stationId)}`);
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to load station measurements"));
+        const instruments = await response.json();
+        if (request !== qcMeasurementRequest) return;
+        const measurements = stationMeasurementsFromInstruments(instruments);
+        select.replaceChildren(new Option(measurements.length ? "Select a measurement" : "No measurements assigned to this station", ""));
+        measurements.forEach(([id, name]) => select.append(new Option(`${name} (${id})`, `${id} - ${name}`)));
+        select.disabled = !measurements.length;
+    } catch (error) {
+        if (request !== qcMeasurementRequest) return;
+        select.replaceChildren(new Option("Unable to load measurements", ""));
+        setMessage(document.getElementById("reportMessage"), error.message, "error");
+    }
+}
+
+function refreshQcOptions(changed) {
+    const district = document.getElementById("districtFilter").value.split("|").filter(Boolean);
+    const eligibleDistrict = qcStations.filter(station => !district.length || district.includes(station.district));
+    const categorySelect = document.getElementById("categoryFilter");
+    if (changed !== "categoryFilter") {
+        const previous = categorySelect.value;
+        categorySelect.replaceChildren(new Option("All categories", ""), ...[...new Set(eligibleDistrict.map(station => station.station_category).filter(Boolean))]
+            .sort().map(category => new Option(category, category)));
+        qcWorkspace.validSelection(categorySelect, previous);
+    }
+    const categories = categorySelect.value.split("|").filter(Boolean);
+    const stationSelect = document.getElementById("stationFilter"), previous = stationSelect.value;
+    stationSelect.replaceChildren(new Option("All stations", ""), ...eligibleDistrict
+        .filter(station => !categories.length || categories.includes(station.station_category))
+        .map(station => new Option(`${station.station_code} - ${station.station_name}`, station.station_id)));
+    qcWorkspace.validSelection(stationSelect, previous);
+}
+
+function captureQcFilters() {
+    const selected = document.getElementById("stationFilter").value.split("|");
+    return {...qcWorkspace.state(), districts: document.getElementById("districtFilter").value,
+        categories: document.getElementById("categoryFilter").value,
+        stations: qcStations.filter(station => selected.includes(String(station.station_id))).map(station => station.station_code).join("|"),
+        pairs: "", comparisons: "", qcStart: document.getElementById("suspectedDateFrom").value,
+        qcEnd: document.getElementById("suspectedDateTo").value, qcStatus: document.getElementById("statusFilter").value};
+}
+
+function restoreQcFilters(saved) {
+    qcWorkspace.validSelection(document.getElementById("districtFilter"), saved.districts);
+    refreshQcOptions("districtFilter");
+    qcWorkspace.validSelection(document.getElementById("categoryFilter"), saved.categories);
+    refreshQcOptions("categoryFilter");
+    const codes = new Set(String(saved.stations || "").split("|").filter(Boolean));
+    const ids = qcStations.filter(station => codes.has(station.station_code)).map(station => String(station.station_id)).join("|");
+    qcWorkspace.validSelection(document.getElementById("stationFilter"), ids);
+    document.getElementById("suspectedDateFrom").value = saved.qcStart || "";
+    document.getElementById("suspectedDateTo").value = saved.qcEnd || "";
+    qcWorkspace.validSelection(document.getElementById("statusFilter"), saved.qcStatus);
+}
 
 
-function renderSuspectedDataStatistics(summary) {
+function countQcDistricts(records) {
+    const counts = {};
+    records.forEach(record => {
+        const district = record.district || "Unassigned";
+        counts[district] = (counts[district] || 0) + 1;
+    });
+    return counts;
+}
+
+async function districtCountsForResult(result, parameters) {
+    if (result.summary?.districts && (result.total === 0 || Object.keys(result.summary.districts).length)) {
+        return result.summary.districts;
+    }
+    if (result.total === result.items.length) return countQcDistricts(result.items);
+    const allParameters = new URLSearchParams(parameters);
+    allParameters.delete("page");
+    allParameters.delete("page_size");
+    const response = await apiFetch(`/suspected-data?${allParameters}`);
+    if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to count QC records by district"));
+    const records = await response.json();
+    if (!Array.isArray(records)) throw new Error("Unable to count QC records by district");
+    return countQcDistricts(records);
+}
+
+function renderSuspectedDataStatistics(summary, districtCounts) {
     setMetric("suspectedReportedMetric", summary.reported || 0);
     setMetric("suspectedOpenMetric", summary.open || 0);
     setMetric("suspectedResolvedMetric", summary.resolved || 0);
@@ -20,6 +125,54 @@ function renderSuspectedDataStatistics(summary) {
         ),
         "No measurements reported in this period"
     );
+    qcDistrictCounts = districtCounts;
+    renderQcDistrictCounts();
+}
+
+function renderQcDistrictCounts() {
+    const container = document.getElementById("qcDistrictCounts");
+    const districtFilter = document.getElementById("districtFilter");
+    const selected = new Set((districtFilter?.value || "").split("|").filter(Boolean));
+    document.getElementById("qcDistrictClear").hidden = !selected.size;
+    const entries = Object.entries(qcDistrictCounts);
+    const sort = document.getElementById("qcDistrictSort").value;
+    entries.sort(([left, leftCount], [right, rightCount]) => {
+        if (sort === "name-asc") return left.localeCompare(right);
+        if (sort === "name-desc") return right.localeCompare(left);
+        return (sort === "count-asc" ? leftCount - rightCount : rightCount - leftCount)
+            || left.localeCompare(right);
+    });
+    container.replaceChildren();
+    if (!entries.length) {
+        const row = document.createElement("tr");
+        const empty = document.createElement("td");
+        empty.colSpan = 2;
+        empty.className = "muted";
+        empty.textContent = qcDistrictCountsMessage || "No QC records match these filters.";
+        row.append(empty);
+        container.append(row);
+        return;
+    }
+    entries.forEach(([district, count]) => {
+        const row = document.createElement("tr");
+        const districtCell = document.createElement("td");
+        const countCell = document.createElement("td");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "qc-district-link";
+        button.setAttribute("aria-pressed", String(selected.has(district)));
+        button.title = `View ${count} QC ${count === 1 ? "record" : "records"} in ${district}`;
+        button.textContent = district;
+        button.addEventListener("click", () => {
+            if (!districtFilter) return;
+            districtFilter.value = district;
+            districtFilter.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+        districtCell.append(button);
+        countCell.textContent = count;
+        row.append(districtCell, countCell);
+        container.append(row);
+    });
 }
 
 
@@ -28,9 +181,11 @@ async function loadSuspectedDataStationOptions() {
     if (!response.ok) {
         throw new Error(await getErrorMessage(response, "Unable to load stations"));
     }
-    const stations = await response.json();
-    setupDistrictFilter(document.querySelector(".history-heading .filter-bar"), stations,
-        () => { suspectedDataCollection.page = 1; loadSuspectedDataRecords(); });
+    const stations = await response.json(); qcStations = stations;
+    const filterBar = document.querySelector(".history-heading .filter-bar");
+    const district = setupDistrictFilter(filterBar, stations,
+        () => { refreshQcOptions("districtFilter"); suspectedDataCollection.page = 1; loadSuspectedDataRecords(); });
+    enhanceMultiFilter(district);
     const formSelect = document.getElementById("stationId");
     const resolutionSelect = document.getElementById("resolutionStationId");
     const filterSelect = document.getElementById("stationFilter");
@@ -46,6 +201,11 @@ async function loadSuspectedDataStationOptions() {
         resolutionSelect.appendChild(new Option(label, station.station_id));
         filterSelect.appendChild(new Option(label, station.station_id));
     });
+    refreshQcOptions();
+    restoreQcFilters(qcWorkspace.state());
+    qcWorkspace.mountViews(filterBar, captureQcFilters, saved => { restoreQcFilters(saved); qcWorkspace.saveState(captureQcFilters()); suspectedDataCollection.page = 1; loadSuspectedDataRecords(); });
+    filterBar.addEventListener("change", () => qcWorkspace.saveState(captureQcFilters()));
+    document.getElementById("categoryFilter").addEventListener("change", () => { refreshQcOptions("categoryFilter"); suspectedDataCollection.page = 1; loadSuspectedDataRecords(); });
 }
 
 
@@ -67,7 +227,7 @@ function updateMaintenanceOutcomeFields() {
     wayForwardField.hidden = !needsWayForward;
     wayForward.required = needsWayForward;
     howSolved.required = outcome === "Solved";
-    if (!needsWayForward) wayForward.value = "";
+    if (!needsWayForward && outcome !== "Maintenance Completed") wayForward.value = "";
 }
 
 
@@ -178,11 +338,13 @@ function appendSuspectedDataActions(row, record) {
     const cell = appendCell(row, "");
     const group = document.createElement("div");
     group.className = "action-group";
-    if (isMaintenanceUser() || isITUser()) {
+    if (isMaintenanceUser() || isITUser() || canPerformDataQualityActions()) {
         const reviewButton = document.createElement("button");
         reviewButton.type = "button";
         reviewButton.className = "secondary-button";
-        reviewButton.textContent = "Resolve";
+        reviewButton.textContent = record.maintenance_outcome === "Maintenance Completed"
+            ? "Review maintenance"
+            : "Resolve";
         reviewButton.addEventListener("click", () => {
             reviewSuspectedData(record.suspected_data_id);
         });
@@ -237,13 +399,14 @@ async function loadSuspectedDataRecords() {
     const parameters = collectionParameters(suspectedDataCollection, {
         station_id: stationId,
         district: document.getElementById("districtFilter")?.value || "",
+        station_category: document.getElementById("categoryFilter")?.value || "",
         status,
         date_from: document.getElementById("suspectedDateFrom").value,
         date_to: document.getElementById("suspectedDateTo").value
     });
     const endpoint = `/suspected-data?${parameters}`;
     const canAct = isITUser() || isMaintenanceUser() || canPerformDataQualityActions();
-    const columnCount = canAct ? 18 : 17;
+    const columnCount = canAct ? 20 : 19;
     showTableMessage(table, columnCount, "Loading QC records...");
     try {
         const response = await apiFetch(endpoint);
@@ -255,7 +418,14 @@ async function loadSuspectedDataRecords() {
         }
         const result = await response.json();
         suspectedDataRecords = result.items;
-        renderSuspectedDataStatistics(result.summary);
+        let districtCounts = {};
+        qcDistrictCountsMessage = "";
+        try {
+            districtCounts = await districtCountsForResult(result, parameters);
+        } catch (error) {
+            qcDistrictCountsMessage = error.message;
+        }
+        renderSuspectedDataStatistics(result.summary || {}, districtCounts);
         renderPagination(
             "suspectedDataPagination",
             result,
@@ -271,6 +441,7 @@ async function loadSuspectedDataRecords() {
         suspectedDataRecords.forEach((record) => {
             const row = document.createElement("tr");
             appendCell(row, `${record.station_code} - ${record.station_name}`);
+            appendCell(row, record.district || "-");
             appendCell(row, record.issue);
             appendCell(row, record.description);
             appendCell(row, record.reported_by || "Legacy record");
@@ -279,6 +450,7 @@ async function loadSuspectedDataRecords() {
             appendCell(row, record.maintenance_issue || "-");
             appendCell(row, record.how_solved || "-");
             appendCell(row, record.maintenance_outcome || "-");
+            appendCell(row, record.maintenance_recommendation || "-");
             appendCell(row, record.way_forward || "-");
             appendCell(row, record.resolved_by || "-");
             appendCell(row, formatTimestamp(record.resolved_at));
@@ -323,6 +495,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         setMessage(reportMessage, error.message, "error");
     }
 
+    document.getElementById("stationId").addEventListener("change", updateQcMeasurements);
+
     reportForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         setMessage(reportMessage, "Saving...");
@@ -340,6 +514,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 throw new Error(await getErrorMessage(response, "Unable to save report"));
             }
             reportForm.reset();
+            updateQcMeasurements();
             setMessage(reportMessage, "QC report saved.", "success");
             await loadSuspectedDataRecords();
         } catch (error) {
@@ -443,6 +618,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         "click",
         loadSuspectedDataRecords
     );
+    document.getElementById("qcDistrictSort").addEventListener("change", renderQcDistrictCounts);
+    document.getElementById("qcDistrictClear").addEventListener("click", () => {
+        const districtFilter = document.getElementById("districtFilter");
+        districtFilter.value = "";
+        districtFilter.dispatchEvent(new Event("change", {bubbles: true}));
+    });
     document.getElementById("stationFilter").addEventListener(
         "change",
         () => {
@@ -483,6 +664,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         getExtraParameters: () => ({
             station_id: document.getElementById("stationFilter").value,
             district: document.getElementById("districtFilter")?.value || "",
+            station_category: document.getElementById("categoryFilter")?.value || "",
             status: document.getElementById("statusFilter").value,
             date_from: document.getElementById("suspectedDateFrom").value,
             date_to: document.getElementById("suspectedDateTo").value

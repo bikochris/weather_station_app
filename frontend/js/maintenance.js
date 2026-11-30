@@ -1,9 +1,18 @@
 let maintenanceRecords = [];
 let maintenanceStations = [];
-let maintenanceInstrumentCatalog = [];
+let maintenanceStationInstruments = [];
+let maintenanceQcCandidates = [];
+let maintenanceInstrumentRequest = 0;
 let maintenanceReports = [];
 let selectedMaintenanceReportStationIds = new Set();
+let maintenanceReportStations = [];
 let activeMaintenanceReportDistrict = "";
+let editingMaintenanceArgDownload = null;
+let maintenanceTeams = [];
+let maintenanceTeamUsers = [];
+let maintenanceTeamDistricts = [];
+let selectedMaintenanceTeamDistricts = new Set();
+let maintenanceTeamRequest = 0;
 const maintenanceCollection = createCollectionState("maintenance_date", "desc");
 
 
@@ -31,37 +40,62 @@ async function loadStationOptions() {
     }
 
     maintenanceStations = await response.json();
-    formSelect.replaceChildren();
+    updateMaintenanceReportScope();
     filterSelect.replaceChildren();
-    const placeholder = new Option(
-        maintenanceStations.length ? "Select a station" : "No stations available",
-        ""
-    );
-    formSelect.appendChild(placeholder);
     filterSelect.appendChild(new Option("All stations", ""));
     maintenanceStations.forEach((station) => {
         const category = station.station_category || "Not classified";
         const label = `${station.station_code} - ${station.station_name} (${category})`;
-        formSelect.appendChild(new Option(label, station.station_id));
         filterSelect.appendChild(new Option(label, station.station_id));
     });
+    renderMaintenanceStationOptions();
     renderMaintenanceInstrumentOptions();
+    updateArgDownloadedDataSection();
     renderMaintenanceReportDistricts();
     renderMaintenanceReportStationOptions();
+}
+
+
+function maintenanceStationLabel(station) {
+    const category = station.station_category || "Not classified";
+    return `${station.station_code} - ${station.station_name} (${category})`;
+}
+
+
+function renderMaintenanceStationOptions() {
+    const formSelect = document.getElementById("stationId");
+    const search = document.getElementById("maintenanceStationSearch").value.trim().toLowerCase();
+    const selectedStationId = Number(formSelect.value);
+    const matching = maintenanceStations.filter((station) => {
+        const searchable = [station.station_code, station.station_name, station.district,
+            station.station_category].filter(Boolean).join(" ").toLowerCase();
+        return !search || searchable.includes(search);
+    });
+    formSelect.replaceChildren();
+    formSelect.appendChild(new Option(
+        matching.length ? "Select a station" : "No stations match your search",
+        ""
+    ));
+    matching.forEach((station) => formSelect.appendChild(
+        new Option(maintenanceStationLabel(station), station.station_id)
+    ));
+    if (matching.some((station) => station.station_id === selectedStationId)) {
+        formSelect.value = String(selectedStationId);
+    }
 }
 
 
 function renderMaintenanceReportDistricts() {
     const container = document.getElementById("maintenanceReportDistricts");
     const districts = Array.from(new Set(
-        maintenanceStations.map((station) => station.district).filter(Boolean)
+        maintenanceReportStations.map((station) => station.district).filter(Boolean)
     )).sort((left, right) => left.localeCompare(right));
     if (!districts.includes(activeMaintenanceReportDistrict)) {
         activeMaintenanceReportDistrict = districts[0] || "";
     }
     container.replaceChildren();
     districts.forEach((district) => {
-        const districtStations = maintenanceStations.filter((station) => station.district === district);
+        const districtStations = maintenanceReportStations.filter((station) => station.district === district);
         const selected = districtStations.filter((station) =>
             selectedMaintenanceReportStationIds.has(station.station_id)).length;
         const button = document.createElement("button");
@@ -88,7 +122,7 @@ function renderMaintenanceReportStationOptions() {
     const container = document.getElementById("maintenanceReportStations");
     const search = document.getElementById("reportStationSearch").value.trim().toLowerCase();
     container.replaceChildren();
-    const matching = maintenanceStations.filter((station) =>
+    const matching = maintenanceReportStations.filter((station) =>
         station.district === activeMaintenanceReportDistrict
         && (!search || `${station.station_code} ${station.station_name}`.toLowerCase().includes(search))
     );
@@ -102,12 +136,16 @@ function renderMaintenanceReportStationOptions() {
         checkbox.addEventListener("change", () => {
             if (checkbox.checked) selectedMaintenanceReportStationIds.add(station.station_id);
             else selectedMaintenanceReportStationIds.delete(station.station_id);
-            setMetric("selectedReportStationCount", selectedMaintenanceReportStationIds.size);
+            updateMaintenanceReportStationCount();
             renderMaintenanceReportDistricts();
         });
         const text = document.createElement("span");
         text.textContent = station.station_name;
         text.title = station.station_name;
+        const category = document.createElement("small");
+        category.className = "report-station-category";
+        category.textContent = station.station_category || "Not classified";
+        text.appendChild(category);
         label.append(checkbox, text);
         container.appendChild(label);
     });
@@ -119,7 +157,24 @@ function renderMaintenanceReportStationOptions() {
             : "No district stations are available.";
         container.appendChild(message);
     }
-    setMetric("selectedReportStationCount", selectedMaintenanceReportStationIds.size);
+    updateMaintenanceReportStationCount();
+}
+
+function selectedMaintenanceReportIds() {
+    return Array.from(selectedMaintenanceReportStationIds);
+}
+
+function updateMaintenanceReportStationCount() {
+    setMetric("selectedReportStationCount", selectedMaintenanceReportIds().length);
+}
+
+function updateMaintenanceReportScope() {
+    maintenanceReportStations = maintenanceReportOptions(maintenanceStations,
+        document.getElementById("reportStationScope").value);
+    const allowed = new Set(maintenanceReportStations.map((station) => station.station_id));
+    selectedMaintenanceReportStationIds = new Set([...selectedMaintenanceReportStationIds].filter((id) => allowed.has(id)));
+    renderMaintenanceReportDistricts();
+    renderMaintenanceReportStationOptions();
 }
 
 
@@ -130,8 +185,7 @@ function resetMaintenanceReportForm() {
     document.getElementById("reportPeriodEnd").value = today;
     selectedMaintenanceReportStationIds.clear();
     document.getElementById("reportStationSearch").value = "";
-    renderMaintenanceReportDistricts();
-    renderMaintenanceReportStationOptions();
+    updateMaintenanceReportScope();
 }
 
 
@@ -157,6 +211,335 @@ async function deleteMaintenanceReport(reportId) {
         return;
     }
     await loadMaintenanceReports();
+}
+
+
+function maintenanceTeamMembersText(team) {
+    return (team.members || []).map(member => member.full_name || member.username).join(", ");
+}
+
+
+function renderMaintenanceTeamMemberOptions(selectedMemberIds = null) {
+    const container = document.getElementById("maintenanceTeamMembers");
+    const selected = new Set(selectedMemberIds === null
+        ? [...container.querySelectorAll("input:checked")].map(input => Number(input.value))
+        : selectedMemberIds.map(Number));
+    container.replaceChildren();
+    if (!maintenanceTeamUsers.length) {
+        const message = document.createElement("p");
+        message.className = "muted";
+        message.textContent = "No active platform users are available for a maintenance team.";
+        container.append(message);
+        return;
+    }
+    maintenanceTeamUsers.forEach((user) => {
+        const label = document.createElement("label");
+        label.className = "team-member-option";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = user.user_id;
+        input.checked = selected.has(Number(user.user_id));
+        const copy = document.createElement("span");
+        const name = document.createElement("strong");
+        name.textContent = user.full_name || user.username;
+        const detail = document.createElement("small");
+        detail.textContent = `${user.department} · ${user.username}`;
+        copy.append(name, detail);
+        label.append(input, copy);
+        container.append(label);
+    });
+}
+
+
+function maintenanceTeamDistrictValues(team) {
+    return (team.districts || [team.district]).filter(Boolean);
+}
+
+
+function renderMaintenanceTeamDistricts(selectedDistricts = null) {
+    if (selectedDistricts !== null) {
+        selectedMaintenanceTeamDistricts = new Set(selectedDistricts.filter(Boolean));
+    }
+    const container = document.getElementById("maintenanceTeamDistricts");
+    const search = document.getElementById("maintenanceTeamDistrictSearch").value.trim().toLowerCase();
+    const selected = [...selectedMaintenanceTeamDistricts];
+    // Keep chosen districts in view even while the list is being searched.
+    const matching = maintenanceTeamDistricts.filter((district) =>
+        selectedMaintenanceTeamDistricts.has(district)
+        || !search || district.toLowerCase().includes(search)
+    );
+    const districts = [...new Set([...selected, ...matching])];
+    container.replaceChildren();
+    if (!districts.length) {
+        const message = document.createElement("p");
+        message.className = "muted";
+        message.textContent = search ? "No districts match this search." : "No station districts are available.";
+        container.append(message);
+        return;
+    }
+    districts.forEach((district) => {
+        const label = document.createElement("label");
+        label.className = "team-district-option";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = district;
+        input.checked = selectedMaintenanceTeamDistricts.has(district);
+        input.addEventListener("change", () => {
+            if (input.checked) selectedMaintenanceTeamDistricts.add(district);
+            else selectedMaintenanceTeamDistricts.delete(district);
+            renderMaintenanceTeamDistricts();
+        });
+        const name = document.createElement("span");
+        name.textContent = district;
+        label.append(input, name);
+        container.append(label);
+    });
+}
+
+
+function resetMaintenanceTeamForm() {
+    const form = document.getElementById("maintenanceTeamForm");
+    form.reset();
+    document.getElementById("maintenanceTeamEditId").value = "";
+    document.getElementById("maintenanceTeamSubmit").textContent = "Save team";
+    document.getElementById("cancelMaintenanceTeamEdit").hidden = true;
+    document.getElementById("maintenanceTeamDistrictSearch").value = "";
+    selectedMaintenanceTeamDistricts.clear();
+    renderMaintenanceTeamDistricts();
+    renderMaintenanceTeamMemberOptions([]);
+}
+
+
+function editMaintenanceTeam(maintenanceTeamId) {
+    const team = maintenanceTeams.find((item) => item.maintenance_team_id === maintenanceTeamId);
+    if (!team) return;
+    document.getElementById("maintenanceTeamEditId").value = team.maintenance_team_id;
+    document.getElementById("maintenanceTeamName").value = team.team_name;
+    document.getElementById("maintenanceTeamDistrictSearch").value = "";
+    renderMaintenanceTeamDistricts(maintenanceTeamDistrictValues(team));
+    document.getElementById("maintenanceTeamPeriodStart").value = team.period_start;
+    document.getElementById("maintenanceTeamPeriodEnd").value = team.period_end;
+    document.getElementById("maintenanceTeamSubmit").textContent = "Save team changes";
+    document.getElementById("cancelMaintenanceTeamEdit").hidden = false;
+    renderMaintenanceTeamMemberOptions((team.members || []).map(member => member.user_id));
+    revealPagePanel(document.getElementById("maintenanceTeamForm"), {behavior: "smooth"});
+}
+
+
+function renderMaintenanceTeams() {
+    const table = document.getElementById("maintenanceTeamTable");
+    table.replaceChildren();
+    if (!maintenanceTeams.length) {
+        showTableMessage(table, 6, "No maintenance teams have been scheduled.");
+        return;
+    }
+    maintenanceTeams.forEach((team) => {
+        const row = document.createElement("tr");
+        appendCell(row, team.team_name);
+        appendCell(row, maintenanceTeamDistrictValues(team).join(", "));
+        appendCell(row, `${team.period_start} to ${team.period_end}`);
+        appendCell(row, maintenanceTeamMembersText(team) || "No active members");
+        appendCell(row, team.updated_at ? new Date(team.updated_at).toLocaleString() : "-");
+        const actions = appendCell(row, "");
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary-button compact-button";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => editMaintenanceTeam(team.maintenance_team_id));
+        actions.append(edit);
+        table.append(row);
+    });
+}
+
+
+async function loadMaintenanceTeamSetup() {
+    const [referenceResponse, teamResponse] = await Promise.all([
+        apiFetch("/maintenance-teams/reference"), apiFetch("/maintenance-teams")
+    ]);
+    if (!referenceResponse.ok) throw new Error(await getErrorMessage(referenceResponse, "Unable to load maintenance team members"));
+    if (!teamResponse.ok) throw new Error(await getErrorMessage(teamResponse, "Unable to load maintenance teams"));
+    const reference = await referenceResponse.json();
+    maintenanceTeamUsers = reference.users || [];
+    maintenanceTeamDistricts = reference.districts || [];
+    renderMaintenanceTeamDistricts();
+    maintenanceTeams = (await teamResponse.json()).items || [];
+    renderMaintenanceTeamMemberOptions();
+    renderMaintenanceTeams();
+}
+
+
+function updateMaintenanceTechnicians() {
+    const select = document.getElementById("maintenanceTeamId");
+    const selectedId = Number(select.value);
+    const team = select._availableTeams?.find((item) => item.maintenance_team_id === selectedId);
+    document.getElementById("technicians").value = team ? maintenanceTeamMembersText(team) : "";
+}
+
+
+async function loadAvailableMaintenanceTeams(selectedTeamId = null) {
+    const select = document.getElementById("maintenanceTeamId");
+    const availability = document.getElementById("maintenanceTeamAvailability");
+    const station = selectedMaintenanceStation();
+    const maintenanceDate = document.getElementById("maintenanceDate").value;
+    const request = ++maintenanceTeamRequest;
+    select.replaceChildren();
+    select._availableTeams = [];
+    document.getElementById("technicians").value = "";
+    if (!station || !maintenanceDate) {
+        select.append(new Option("Select a station and maintenance date first", ""));
+        select.disabled = true;
+        availability.textContent = "The available teams are filtered by the station district and maintenance date.";
+        return;
+    }
+    select.append(new Option("Loading available teams...", ""));
+    select.disabled = true;
+    availability.textContent = `Looking for teams scheduled in ${station.district}.`;
+    try {
+        const response = await apiFetch(`/maintenance-teams/available?${new URLSearchParams({
+            station_id: station.station_id, maintenance_date: maintenanceDate
+        })}`);
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to load available maintenance teams"));
+        const result = await response.json();
+        if (request !== maintenanceTeamRequest) return;
+        const teams = result.items || [];
+        select.replaceChildren();
+        select._availableTeams = teams;
+        select.append(new Option(teams.length ? "Select scheduled maintenance team" : "No maintenance team is scheduled", ""));
+        teams.forEach((team) => {
+            const label = `${team.team_name} · ${maintenanceTeamMembersText(team)}`;
+            select.append(new Option(label, team.maintenance_team_id));
+        });
+        select.disabled = !teams.length;
+        if (selectedTeamId && teams.some((team) => team.maintenance_team_id === Number(selectedTeamId))) {
+            select.value = String(selectedTeamId);
+        }
+        availability.textContent = teams.length
+            ? `${teams.length} scheduled team${teams.length === 1 ? "" : "s"} available in ${station.district}.`
+            : `No maintenance team is scheduled in ${station.district} on this date.`;
+        updateMaintenanceTechnicians();
+    } catch (error) {
+        if (request !== maintenanceTeamRequest) return;
+        select.replaceChildren();
+        select.append(new Option("Unable to load maintenance teams", ""));
+        select.disabled = true;
+        availability.textContent = error.message;
+    }
+}
+
+
+function selectedMaintenanceStation() {
+    return maintenanceStations.find((item) =>
+        item.station_id === Number(document.getElementById("stationId").value));
+}
+
+
+function argFileSizeLabel(fileSize) {
+    const size = Number(fileSize || 0);
+    if (size < 1024 * 1024) return `${Math.max(1, Math.ceil(size / 1024))} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+
+async function downloadArgDownloadedData(maintenanceId, filename) {
+    const response = await apiFetch(`/maintenance/${maintenanceId}/arg-download`);
+    if (!response.ok) {
+        window.alert(await getErrorMessage(response, "Unable to download ARG data"));
+        return;
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+
+async function removeArgDownloadedData() {
+    const maintenanceId = Number(document.getElementById("maintenanceEditId").value);
+    if (!maintenanceId || !editingMaintenanceArgDownload) return;
+    if (!window.confirm("Remove the downloaded ARG data from this maintenance visit?")) return;
+    const response = await apiFetch(`/maintenance/${maintenanceId}/arg-download`, {method: "DELETE"});
+    if (!response.ok) {
+        setMessage(document.getElementById("formMessage"),
+            await getErrorMessage(response, "Unable to remove downloaded ARG data"), "error");
+        return;
+    }
+    editingMaintenanceArgDownload = null;
+    document.getElementById("argDownloadedDataFile").value = "";
+    updateArgDownloadedDataSection();
+    setMessage(document.getElementById("formMessage"), "Downloaded ARG data removed.", "success");
+    await loadMaintenanceRecords();
+}
+
+
+function updateArgDownloadedDataSection(argDownload = undefined) {
+    if (argDownload !== undefined) editingMaintenanceArgDownload = argDownload;
+    const section = document.getElementById("argDownloadedDataSection");
+    const input = document.getElementById("argDownloadedDataFile");
+    const existing = document.getElementById("argDownloadedDataExisting");
+    const station = selectedMaintenanceStation();
+    const isAutomaticRainGauge = station?.station_category === "Automatic Rain Gauge";
+    section.hidden = !isAutomaticRainGauge;
+    input.required = false;
+    existing.replaceChildren();
+    if (!isAutomaticRainGauge) {
+        input.value = "";
+        return;
+    }
+
+    const maintenanceId = Number(document.getElementById("maintenanceEditId").value);
+    if (!editingMaintenanceArgDownload) {
+        input.required = true;
+        const note = document.createElement("span");
+        note.textContent = "A downloaded data file is required for this ARG maintenance visit.";
+        existing.append(note);
+        return;
+    }
+
+    const label = document.createElement("strong");
+    label.textContent = editingMaintenanceArgDownload.original_filename;
+    const details = document.createElement("span");
+    details.textContent = `${argFileSizeLabel(editingMaintenanceArgDownload.file_size)} · uploaded ${new Date(editingMaintenanceArgDownload.uploaded_at).toLocaleString()}`;
+    existing.append(label, details);
+    if (!maintenanceId) return;
+    const actions = document.createElement("span");
+    actions.className = "file-actions";
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "secondary-button compact-button";
+    download.textContent = "Download data";
+    download.addEventListener("click", () => downloadArgDownloadedData(
+        maintenanceId, editingMaintenanceArgDownload.original_filename));
+    actions.append(download);
+    if (canManageMaintenance()) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger-button compact-button";
+        remove.textContent = "Remove data";
+        remove.addEventListener("click", removeArgDownloadedData);
+        actions.append(remove);
+    }
+    existing.append(actions);
+}
+
+
+async function uploadArgDownloadedData(maintenanceId, file) {
+    const parameters = new URLSearchParams({filename: file.name});
+    const response = await apiFetch(`/maintenance/${maintenanceId}/arg-download?${parameters}`, {
+        method: "POST",
+        headers: {"Content-Type": file.type || "application/octet-stream"},
+        body: file,
+    });
+    if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to upload downloaded ARG data"));
+    const result = await response.json();
+    editingMaintenanceArgDownload = {
+        original_filename: result.original_filename,
+        file_size: result.file_size,
+        uploaded_by_username: currentUser?.username,
+        uploaded_at: new Date().toISOString(),
+    };
+    updateArgDownloadedDataSection();
 }
 
 
@@ -204,128 +587,460 @@ async function loadMaintenanceReports() {
 }
 
 
-async function loadInstrumentOptions() {
-    const container = document.getElementById("instrumentOptions");
-    const response = await apiFetch("/instruments?active_only=true");
-    if (!response.ok) {
-        throw new Error(await getErrorMessage(response, "Unable to load instruments"));
+function maintenanceQcLinkSelection(initialQcLinks) {
+    const selected = new Set();
+    const locked = new Set();
+    if (initialQcLinks) {
+        initialQcLinks.forEach((link) => {
+            const key = `${Number(link.suspected_data_id)}:${Number(link.instrument_id)}`;
+            selected.add(key);
+            locked.add(key);
+        });
+    } else {
+        document.querySelectorAll("input[data-qc-resolution-link]:checked")
+            .forEach((input) => {
+                selected.add(`${Number(input.value)}:${Number(input.dataset.instrumentId)}`);
+            });
     }
-
-    maintenanceInstrumentCatalog = await response.json();
-    renderMaintenanceInstrumentOptions();
+    return {selected, locked, initialLinks: initialQcLinks || []};
 }
 
 
-function renderMaintenanceInstrumentOptions(selectedIds = new Set()) {
+function appendMaintenanceInstrumentQcIssues(container, instrumentId, selection) {
+    const candidates = maintenanceQcCandidates.filter((candidate) =>
+        (candidate.matching_instrument_ids || []).map(Number).includes(instrumentId)
+    );
+    selection.initialLinks.forEach((link) => {
+        const alreadyListed = candidates.some((candidate) =>
+            Number(candidate.suspected_data_id) === Number(link.suspected_data_id)
+        );
+        if (Number(link.instrument_id) === instrumentId && !alreadyListed) {
+            candidates.push({
+                suspected_data_id: Number(link.suspected_data_id),
+                issue: link.issue || "Previously transferred QC issue",
+                description: "Already transferred from this maintenance record",
+                status: link.status || "Under Review",
+                reported_by: "Maintenance record",
+                maintenance_outcome: link.maintenance_outcome,
+                maintenance_findings: link.maintenance_findings,
+                how_solved: link.how_solved,
+                way_forward: link.way_forward,
+            });
+        }
+    });
+
+    if (!candidates.length) return;
+    const panel = document.createElement("div");
+    panel.className = "instrument-qc-panel";
+    const title = document.createElement("h5");
+    title.textContent = "Related QC issues";
+    panel.append(title);
+    const note = document.createElement("p");
+    note.className = "instrument-qc-note";
+    note.textContent = "Select every issue addressed by this instrument.";
+    panel.append(note);
+    candidates.forEach((candidate) => {
+        const label = document.createElement("label");
+        label.className = "instrument-qc-entry";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = String(candidate.suspected_data_id);
+        input.dataset.qcResolutionLink = "true";
+        input.dataset.instrumentId = String(instrumentId);
+        const key = `${candidate.suspected_data_id}:${instrumentId}`;
+        input.checked = selection.selected.has(key);
+        input.disabled = selection.locked.has(key);
+        const measurement = document.createElement("strong");
+        measurement.textContent = candidate.issue;
+        const description = document.createElement("span");
+        description.className = "instrument-qc-description";
+        description.textContent = candidate.description || "No description recorded.";
+        const meta = document.createElement("small");
+        const reportedAt = candidate.reported_at
+            ? new Date(candidate.reported_at).toLocaleString()
+            : "date not recorded";
+        const retained = input.disabled ? " · retained for audit history" : "";
+        meta.textContent = `Status: ${candidate.status} · Reported by: ${candidate.reported_by || "Not recorded"} · ${reportedAt}${retained}`;
+        label.append(input, measurement, description, meta);
+        const existing = selection.initialLinks.find((link) =>
+            Number(link.suspected_data_id) === Number(candidate.suspected_data_id)
+            && Number(link.instrument_id) === instrumentId
+        ) || candidate;
+        const resolution = document.createElement("div");
+        resolution.className = "instrument-qc-resolution";
+        resolution.id = `qc-resolution-${instrumentId}-${candidate.suspected_data_id}`;
+        resolution.hidden = !input.checked;
+        const heading = document.createElement("strong");
+        heading.textContent = "QC maintenance update";
+        const hint = document.createElement("p");
+        hint.textContent = "This copy is sent with the maintenance record and remains Under Review until QC confirms it.";
+        const fields = document.createElement("div");
+        fields.className = "instrument-qc-resolution-grid";
+        const addField = (labelText, control, className = "") => {
+            const field = document.createElement("div");
+            field.className = `field ${className}`.trim();
+            const caption = document.createElement("label");
+            caption.textContent = labelText;
+            field.append(caption, control);
+            fields.append(field);
+            return field;
+        };
+        const date = document.createElement("input");
+        date.type = "date";
+        date.readOnly = true;
+        date.dataset.qcResolutionDate = "true";
+        date.value = document.getElementById("maintenanceDate").value;
+        addField("Maintenance date", date);
+        const outcome = document.createElement("select");
+        outcome.dataset.qcField = "maintenance_outcome";
+        [
+            ["Under Maintenance", "Under Maintenance"],
+            ["Maintenance Completed", "Maintenance Completed"],
+            ["Solved", "Solved — QC confirmation still required"],
+            ["Not Solved", "Not Solved"],
+            ["Not Maintained", "Not Maintained"],
+        ].forEach(([value, text]) => outcome.append(new Option(text, value)));
+        outcome.value = existing.maintenance_outcome || "Maintenance Completed";
+        addField("Maintenance outcome", outcome);
+        const findings = document.createElement("textarea");
+        findings.dataset.qcField = "maintenance_findings";
+        findings.rows = 3;
+        findings.maxLength = 2000;
+        findings.value = existing.maintenance_findings
+            || container.querySelector('[data-field="issue"]')?.value || "";
+        addField("Maintenance findings", findings, "span-2");
+        const solved = document.createElement("textarea");
+        solved.dataset.qcField = "how_solved";
+        solved.rows = 3;
+        solved.maxLength = 2000;
+        solved.value = existing.how_solved
+            || container.querySelector('[data-field="action_done"]')?.value || "";
+        addField("How solved", solved, "span-2");
+        const forward = document.createElement("textarea");
+        forward.dataset.qcField = "way_forward";
+        forward.rows = 3;
+        forward.maxLength = 2000;
+        forward.value = existing.way_forward
+            || container.querySelector('[data-field="recommendation"]')?.value || "";
+        addField("Way forward", forward, "span-2");
+        const sourceRecommendationType = container.querySelector('[data-field="recommendation_type"]');
+        const sourceOtherRecommendation = container.querySelector('[data-field="recommendation"]');
+        const recommendationType = document.createElement("select");
+        recommendationType.dataset.qcField = "recommendation_type";
+        [
+            ["none", "No status change"],
+            ["calibration", "Calibration required — status: Needs Calibration"],
+            ["replacement", "Replacement required — status: Needs Replacement"],
+            ["repair", "Repair or service required — status: Under Maintenance"],
+            ["unavailable", "Mark unavailable — status: Unavailable"],
+            ["inactive", "Mark inactive — status: Inactive"],
+            ["other", "Other recommendation — type it below"],
+        ].forEach(([value, text]) => recommendationType.append(new Option(text, value)));
+        recommendationType.value = sourceRecommendationType?.value || "none";
+        addField("Recommendation / status", recommendationType);
+        const otherRecommendation = document.createElement("textarea");
+        otherRecommendation.dataset.qcField = "recommendation";
+        otherRecommendation.rows = 3;
+        otherRecommendation.maxLength = 2000;
+        otherRecommendation.value = sourceOtherRecommendation?.value || "";
+        const otherRecommendationField = addField(
+            "Other recommendation", otherRecommendation, "span-2"
+        );
+        const syncRecommendation = () => {
+            const isOther = recommendationType.value === "other";
+            otherRecommendationField.hidden = !isOther;
+            otherRecommendation.required = isOther;
+            if (sourceRecommendationType) {
+                sourceRecommendationType.value = recommendationType.value;
+                sourceRecommendationType.dispatchEvent(new Event("change"));
+            }
+            if (isOther && sourceOtherRecommendation) {
+                sourceOtherRecommendation.value = otherRecommendation.value;
+            }
+        };
+        recommendationType.addEventListener("change", syncRecommendation);
+        otherRecommendation.addEventListener("input", () => {
+            if (recommendationType.value === "other" && sourceOtherRecommendation) {
+                sourceOtherRecommendation.value = otherRecommendation.value;
+            }
+        });
+        syncRecommendation();
+        resolution.append(heading, hint, fields);
+        input.addEventListener("change", () => {
+            resolution.hidden = !input.checked;
+            if (input.checked) {
+                date.value = document.getElementById("maintenanceDate").value;
+                if (!findings.value) findings.value = container.querySelector('[data-field="issue"]')?.value || "";
+                if (!solved.value) solved.value = container.querySelector('[data-field="action_done"]')?.value || "";
+                if (!forward.value) forward.value = container.querySelector('[data-field="recommendation"]')?.value || "";
+            }
+        });
+        panel.append(label, resolution);
+    });
+    container.append(panel);
+}
+
+
+function renderMaintenanceInstrumentOptions(initialDetails = null, initialChecklistDetails = null,
+    initialQcLinks = null) {
     const container = document.getElementById("instrumentOptions");
     const stationId = Number(document.getElementById("stationId").value);
     const station = maintenanceStations.find((item) => item.station_id === stationId);
-    const instruments = station?.station_category
-        ? maintenanceInstrumentCatalog.filter((instrument) =>
-            (instrument.station_categories || []).includes(station.station_category)
-        )
-        : [];
     container.replaceChildren();
-    document.getElementById("maintenanceInstrumentDetails").replaceChildren();
     if (!station) {
+        document.getElementById("maintenanceInstrumentDetails").replaceChildren();
         const message = document.createElement("p");
         message.className = "muted";
-        message.textContent = "Select a station to see its assigned instruments.";
+        message.textContent = "Select a station to see its installed instruments.";
         container.appendChild(message);
         return;
     }
-    if (!station.station_category) {
+    if (!maintenanceStationInstruments.length) {
         const message = document.createElement("p");
         message.className = "muted";
-        message.textContent = "Classify this station before selecting instruments.";
+        message.textContent = "No instruments are recorded as installed at this station. Add the station instruments first.";
         container.appendChild(message);
-        return;
-    }
-    if (!instruments.length) {
-        const message = document.createElement("p");
-        message.className = "muted";
-        message.textContent = "No active instruments are assigned to this station category.";
-        container.appendChild(message);
+        renderMaintenanceInstrumentDetails(initialDetails, initialChecklistDetails, initialQcLinks);
         return;
     }
 
-    instruments.forEach((instrument) => {
-        const label = document.createElement("label");
-        label.className = "instrument-option";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.name = "instrumentIds";
-        checkbox.value = instrument.instrument_id;
-        checkbox.checked = selectedIds.has(instrument.instrument_id);
-        checkbox.addEventListener("change", () => renderMaintenanceInstrumentDetails());
+    maintenanceStationInstruments.forEach((instrument) => {
+        const item = document.createElement("div");
+        item.className = "installed-instrument";
         const details = document.createElement("span");
         const name = document.createElement("strong");
-        name.textContent = `${instrument.registry_number == null ? "" : `[${instrument.registry_number}] `}${instrument.instrument_name}`;
-        const category = document.createElement("small");
-        category.textContent = instrument.category || "Uncategorized";
-        details.append(name, category);
-        label.append(checkbox, details);
-        container.appendChild(label);
+        name.textContent = `${instrument.instrument_registry_number == null ? "" : `[${instrument.instrument_registry_number}] `}${instrument.instrument_name}`;
+        const context = document.createElement("small");
+        const identity = [instrument.model, instrument.serial_number].filter(Boolean).join(" · ");
+        context.textContent = [instrument.status || "Status not recorded", identity].filter(Boolean).join(" · ");
+        details.append(name, context);
+        item.append(details);
+        container.appendChild(item);
     });
-    renderMaintenanceInstrumentDetails();
+    renderMaintenanceInstrumentDetails(initialDetails, initialChecklistDetails, initialQcLinks);
 }
 
 
-function renderMaintenanceInstrumentDetails(initialDetails = null) {
+function maintenanceChecklistItems() {
+    const station = maintenanceStations.find((item) => item.station_id === Number(document.getElementById("stationId").value));
+    if (!station) return [];
+    const items = [
+        {check_code: "station_environment", check_label: "Station environment"},
+    ];
+    if (station.station_category === "Automatic Weather station") {
+        items.push({check_code: "water_collector", check_label: "Water collector"});
+    }
+    items.push({check_code: "other", check_label: "Other"});
+    return items;
+}
+
+
+function maintenanceRecommendationType(values) {
+    if (values.recommendation_type) return values.recommendation_type;
+    const recommendation = (values.recommendation || "").trim().toLowerCase();
+    if (recommendation === "calibration required") return "calibration";
+    if (recommendation === "replacement required") return "replacement";
+    if (recommendation === "repair or service required") return "repair";
+    if (recommendation === "instrument unavailable") return "unavailable";
+    if (recommendation === "instrument inactive") return "inactive";
+    return recommendation ? "other" : "none";
+}
+
+
+function renderMaintenanceInstrumentDetails(initialDetails = null, initialChecklistDetails = null,
+    initialQcLinks = null) {
     const container = document.getElementById("maintenanceInstrumentDetails");
     const previous = new Map();
+    const previousChecklist = new Map();
+    const qcSelection = maintenanceQcLinkSelection(initialQcLinks);
     if (initialDetails) {
         initialDetails.forEach(item => previous.set(Number(item.instrument_id), item));
     } else {
-        container.querySelectorAll(".maintenance-instrument-detail").forEach(section => {
+        container.querySelectorAll(".maintenance-instrument-detail:not(.maintenance-checklist-detail)").forEach(section => {
             previous.set(Number(section.dataset.instrumentId), {
                 issue: section.querySelector('[data-field="issue"]').value,
                 action_done: section.querySelector('[data-field="action_done"]').value,
-                recommendation: section.querySelector('[data-field="recommendation"]').value
+                recommendation: section.querySelector('[data-field="recommendation"]').value,
+                recommendation_type: section.querySelector('[data-field="recommendation_type"]').value
             });
         });
     }
-    const selected = [...document.querySelectorAll('input[name="instrumentIds"]:checked')];
+    if (initialChecklistDetails) {
+        initialChecklistDetails.forEach(item => previousChecklist.set(item.check_code, item));
+    } else {
+        container.querySelectorAll(".maintenance-checklist-detail").forEach(section => {
+            previousChecklist.set(section.dataset.checkCode, {
+                issue: section.querySelector('[data-field="issue"]').value,
+                action_done: section.querySelector('[data-field="action_done"]').value,
+                recommendation: section.querySelector('[data-field="recommendation"]').value,
+            });
+        });
+    }
     container.replaceChildren();
-    if (!selected.length) return;
-    const heading = document.createElement("h3");
-    heading.className = "maintenance-details-heading";
-    heading.textContent = "Work completed by instrument";
-    container.append(heading);
-    selected.forEach((checkbox) => {
-        const instrumentId = Number(checkbox.value);
-        const instrument = maintenanceInstrumentCatalog.find(item => item.instrument_id === instrumentId);
-        const values = previous.get(instrumentId) || {};
-        const section = document.createElement("section");
-        section.className = "maintenance-instrument-detail";
-        section.dataset.instrumentId = String(instrumentId);
-        const title = document.createElement("h4");
-        title.textContent = instrument ? `${instrument.registry_number == null ? "" : `[${instrument.registry_number}] `}${instrument.instrument_name}` : `Instrument ${instrumentId}`;
-        section.append(title);
+    const appendTextArea = (fields, section, key, label, required, value) => {
+        const field = document.createElement("div");
+        field.className = "field";
+        const id = `maintenance-${key}-${section.id}`;
+        const caption = document.createElement("label");
+        caption.htmlFor = id;
+        caption.textContent = label;
+        const input = document.createElement("textarea");
+        input.id = id;
+        input.dataset.field = key;
+        input.maxLength = 2000;
+        input.required = required;
+        input.rows = 3;
+        input.value = value || "";
+        field.append(caption, input);
+        fields.append(field);
+        return field;
+    };
+    const appendDetails = (section, values, required, isInstalledInstrument = false) => {
         const fields = document.createElement("div");
         fields.className = "maintenance-instrument-fields";
-        [["issue", "Issue", true], ["action_done", "Action done", true],
-            ["recommendation", "Recommendation", false]].forEach(([key, label, required]) => {
-            const field = document.createElement("div"); field.className = "field";
-            const id = `maintenance-${key}-${instrumentId}`;
-            const caption = document.createElement("label"); caption.htmlFor = id; caption.textContent = label;
-            const input = document.createElement("textarea");
-            input.id = id; input.dataset.field = key; input.maxLength = 2000;
-            input.required = required; input.rows = 3; input.value = values[key] || "";
-            field.append(caption, input); fields.append(field);
+        appendTextArea(fields, section, "issue", "Findings", required, values.issue);
+        appendTextArea(fields, section, "action_done", "Performed activities", required, values.action_done);
+        if (!isInstalledInstrument) {
+            appendTextArea(fields, section, "recommendation", "Recommendations", false,
+                values.recommendation);
+            section.append(fields);
+            return;
+        }
+        const typeField = document.createElement("div");
+        typeField.className = "field";
+        const typeId = `maintenance-recommendation-type-${section.id}`;
+        const typeLabel = document.createElement("label");
+        typeLabel.htmlFor = typeId;
+        typeLabel.textContent = "Recommendation / status";
+        const type = document.createElement("select");
+        type.id = typeId;
+        type.dataset.field = "recommendation_type";
+        [
+            ["none", "No status change"],
+            ["calibration", "Calibration required — status: Needs Calibration"],
+            ["replacement", "Replacement required — status: Needs Replacement"],
+            ["repair", "Repair or service required — status: Under Maintenance"],
+            ["unavailable", "Mark unavailable — status: Unavailable"],
+            ["inactive", "Mark inactive — status: Inactive"],
+            ["other", "Other recommendation — type it below"],
+        ].forEach(([value, label]) => type.append(new Option(label, value)));
+        type.value = maintenanceRecommendationType(values);
+        typeField.append(typeLabel, type);
+        fields.append(typeField);
+        const otherField = appendTextArea(fields, section, "recommendation", "Other recommendation",
+            false, values.recommendation);
+        otherField.classList.add("maintenance-other-recommendation");
+        const updateOtherRecommendation = () => {
+            const isOther = type.value === "other";
+            otherField.hidden = !isOther;
+            otherField.querySelector("textarea").required = isOther;
+        };
+        type.addEventListener("change", updateOtherRecommendation);
+        updateOtherRecommendation();
+        section.append(fields);
+    };
+    if (maintenanceStationInstruments.length) {
+        const heading = document.createElement("h3");
+        heading.className = "maintenance-details-heading";
+        heading.textContent = "Maintenance details by installed instrument";
+        container.append(heading);
+        maintenanceStationInstruments.forEach((instrument) => {
+            const instrumentId = Number(instrument.instrument_id);
+            const section = document.createElement("section");
+            section.className = "maintenance-instrument-detail";
+            section.id = `instrument-${instrumentId}`;
+            section.dataset.instrumentId = String(instrumentId);
+            const title = document.createElement("h4");
+            title.textContent = `${instrument.instrument_registry_number == null ? "" : `[${instrument.instrument_registry_number}] `}${instrument.instrument_name}`;
+            section.append(title);
+            appendDetails(section, previous.get(instrumentId) || {}, true, true);
+            appendMaintenanceInstrumentQcIssues(section, instrumentId, qcSelection);
+            container.append(section);
         });
-        section.append(fields); container.append(section);
-    });
+    }
+    const checklist = maintenanceChecklistItems();
+    if (checklist.length) {
+        const heading = document.createElement("h3");
+        heading.className = "maintenance-details-heading";
+        heading.textContent = "Station and additional checks";
+        container.append(heading);
+        checklist.forEach((item) => {
+            const section = document.createElement("section");
+            section.className = "maintenance-instrument-detail maintenance-checklist-detail";
+            section.id = `check-${item.check_code}`;
+            section.dataset.checkCode = item.check_code;
+            const title = document.createElement("h4");
+            title.textContent = item.check_label;
+            const note = document.createElement("p");
+            note.className = "field-help";
+            note.textContent = "Optional: complete this section when work or a finding applies.";
+            section.append(title, note);
+            appendDetails(section, previousChecklist.get(item.check_code) || {}, false);
+            container.append(section);
+        });
+    }
+}
+
+
+async function loadInstalledMaintenanceInstruments(initialDetails = null, initialChecklistDetails = null,
+    initialQcLinks = null) {
+    const stationId = Number(document.getElementById("stationId").value);
+    const request = ++maintenanceInstrumentRequest;
+    maintenanceStationInstruments = [];
+    maintenanceQcCandidates = [];
+    if (!stationId) {
+        renderMaintenanceInstrumentOptions();
+        return;
+    }
+    const container = document.getElementById("instrumentOptions");
+    container.replaceChildren();
+    const loading = document.createElement("p");
+    loading.className = "muted";
+    loading.textContent = "Loading installed instruments and related QC issues...";
+    container.append(loading);
+    document.getElementById("maintenanceInstrumentDetails").replaceChildren();
+    try {
+        const [response, qcResponse] = await Promise.all([
+            apiFetch(`/station-instruments?${new URLSearchParams({station_id: stationId, page_size: "100"})}`),
+            apiFetch(`/maintenance/qc-candidates?${new URLSearchParams({station_id: stationId})}`)
+        ]);
+        if (!response.ok) throw new Error(await getErrorMessage(response, "Unable to load installed instruments"));
+        if (!qcResponse.ok) throw new Error(await getErrorMessage(qcResponse, "Unable to load related QC issues"));
+        const [result, qcResult] = await Promise.all([response.json(), qcResponse.json()]);
+        if (request !== maintenanceInstrumentRequest || Number(document.getElementById("stationId").value) !== stationId) return;
+        const records = Array.isArray(result) ? result : (result.items || []);
+        const seen = new Set();
+        maintenanceStationInstruments = records.filter((instrument) => {
+            if (seen.has(instrument.instrument_id)) return false;
+            seen.add(instrument.instrument_id);
+            return true;
+        });
+        maintenanceQcCandidates = qcResult.items || [];
+        renderMaintenanceInstrumentOptions(initialDetails, initialChecklistDetails, initialQcLinks);
+    } catch (error) {
+        if (request !== maintenanceInstrumentRequest) return;
+        maintenanceStationInstruments = [];
+        maintenanceQcCandidates = [];
+        renderMaintenanceInstrumentOptions();
+        setMessage(document.getElementById("formMessage"), error.message, "error");
+    }
 }
 
 
 function resetMaintenanceForm() {
     document.getElementById("maintenanceForm").reset();
+    document.getElementById("maintenanceStationSearch").value = "";
+    renderMaintenanceStationOptions();
+    editingMaintenanceArgDownload = null;
     document.getElementById("maintenanceEditId").value = "";
     document.getElementById("maintenanceDate").value = new Date().toISOString().slice(0, 10);
     document.getElementById("maintenanceSubmit").textContent = "Save maintenance record";
     document.getElementById("cancelMaintenanceEdit").hidden = true;
+    maintenanceStationInstruments = [];
+    maintenanceQcCandidates = [];
     renderMaintenanceInstrumentOptions();
+    updateArgDownloadedDataSection();
+    loadAvailableMaintenanceTeams();
 }
 
 
@@ -333,14 +1048,18 @@ function editMaintenance(maintenanceId) {
     const record = maintenanceRecords.find((item) => item.maintenance_id === maintenanceId);
     if (!record) return;
     document.getElementById("maintenanceEditId").value = record.maintenance_id;
+    document.getElementById("maintenanceStationSearch").value = "";
+    renderMaintenanceStationOptions();
     document.getElementById("stationId").value = record.station_id;
-    const selectedIds = new Set(record.instruments.map((item) => item.instrument_id));
-    renderMaintenanceInstrumentOptions(selectedIds);
-    renderMaintenanceInstrumentDetails(record.instruments);
     document.getElementById("maintenanceDate").value = record.maintenance_date;
     document.getElementById("technicians").value = record.technicians;
     document.getElementById("maintenanceSubmit").textContent = "Save changes";
     document.getElementById("cancelMaintenanceEdit").hidden = false;
+    updateArgDownloadedDataSection(record.arg_download || null);
+    loadAvailableMaintenanceTeams(record.maintenance_team_id);
+    loadInstalledMaintenanceInstruments(
+        record.instruments, record.checklist_items || [], record.qc_links || []
+    );
     revealPagePanel(document.getElementById("maintenanceForm"), {behavior: "smooth"});
 }
 
@@ -372,6 +1091,24 @@ function appendMaintenanceActions(row, record) {
     deleteButton.addEventListener("click", () => deleteMaintenance(record.maintenance_id));
     group.append(editButton, deleteButton);
     cell.appendChild(group);
+}
+
+
+function appendArgDownloadCell(row, record, index) {
+    const cell = appendCell(row, "");
+    if (index !== 0) return;
+    if (!record.arg_download) {
+        cell.textContent = "-";
+        return;
+    }
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "text-button";
+    download.textContent = record.arg_download.original_filename;
+    download.title = `Download (${argFileSizeLabel(record.arg_download.file_size)})`;
+    download.addEventListener("click", () => downloadArgDownloadedData(
+        record.maintenance_id, record.arg_download.original_filename));
+    cell.append(download);
 }
 
 
@@ -418,8 +1155,8 @@ function appendInstrumentHistory(row, record, instrument, columnCount) {
                 const title = document.createElement("strong");
                 title.textContent = `${item.maintenance_date} · Visit #${item.maintenance_id}`;
                 entry.append(title);
-                [["Issue", item.issue], ["Action done", item.action_done],
-                    ["Recommendation", item.recommendation], ["Technicians", item.technicians],
+                [["Findings", item.issue], ["Performed activities", item.action_done],
+                    ["Recommendations", item.recommendation], ["Technicians", item.technicians],
                     ["Recorded by", item.recorded_by]].forEach(([label, value]) => {
                     const line = document.createElement("div");
                     line.textContent = `${label}: ${value || "-"}`;
@@ -472,7 +1209,7 @@ async function loadMaintenanceRecords() {
     });
     const endpoint = `/maintenance?${parameters}`;
     const canManage = canManageMaintenance();
-    const columnCount = canManage ? 10 : 9;
+    const columnCount = canManage ? 12 : 11;
     showTableMessage(table, columnCount, "Loading maintenance records...");
 
     try {
@@ -495,7 +1232,17 @@ async function loadMaintenanceRecords() {
             return;
         }
         maintenanceRecords.forEach((record) => {
-            const instruments = record.instruments.length ? record.instruments : [null];
+            const instruments = [
+                ...(record.instruments || []),
+                ...(record.checklist_items || []).map((item) => ({
+                    instrument_name: item.check_label,
+                    issue: item.issue,
+                    action_done: item.action_done,
+                    recommendation: item.recommendation,
+                    is_checklist_item: true,
+                })),
+            ];
+            if (!instruments.length) instruments.push(null);
             instruments.forEach((instrument, index) => {
                 const row = document.createElement("tr");
                 appendCell(row, record.maintenance_id);
@@ -505,6 +1252,8 @@ async function loadMaintenanceRecords() {
                 appendCell(row, instrument?.issue || record.issue);
                 appendCell(row, instrument?.action_done || record.activity_done);
                 appendCell(row, instrument?.recommendation || record.recommendations);
+                appendArgDownloadCell(row, record, index);
+                appendCell(row, record.maintenance_team_name || "Legacy / not set");
                 appendCell(row, record.technicians);
                 appendCell(row, record.recorded_by || "Legacy record");
                 if (canManage) {
@@ -512,7 +1261,7 @@ async function loadMaintenanceRecords() {
                     else appendCell(row, "");
                 }
                 table.appendChild(row);
-                if (instrument) appendInstrumentHistory(row, record, instrument, columnCount);
+                if (instrument && !instrument.is_checklist_item) appendInstrumentHistory(row, record, instrument, columnCount);
             });
         });
     } catch (error) {
@@ -525,6 +1274,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     initializeShell();
     if (!await requireSession()) return;
     const canManage = canManageMaintenance();
+    document.getElementById("maintenanceTeamManager").hidden = !canManage;
     document.getElementById("maintenanceEditor").hidden = !canManage;
     document.getElementById("maintenanceReportForm").hidden = !canManage;
     document.getElementById("maintenanceActionsHeading").hidden = !canManage;
@@ -532,12 +1282,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     const message = document.getElementById("formMessage");
     resetMaintenanceForm();
     resetMaintenanceReportForm();
+    resetMaintenanceTeamForm();
 
     try {
+        await loadStationOptions();
         if (canManage) {
-            await Promise.all([loadStationOptions(), loadInstrumentOptions()]);
-        } else {
-            await loadStationOptions();
+            try {
+                await loadMaintenanceTeamSetup();
+            } catch (error) {
+                setMessage(document.getElementById("maintenanceTeamMessage"), error.message, "error");
+            }
         }
         setupDistrictFilter(document.querySelector(".history-heading .filter-bar"), maintenanceStations,
             () => { maintenanceCollection.page = 1; loadMaintenanceRecords(); loadMaintenanceReports(); });
@@ -548,26 +1302,67 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const instrumentIds = Array.from(
-            document.querySelectorAll('input[name="instrumentIds"]:checked')
-        ).map((checkbox) => Number(checkbox.value));
-        if (!instrumentIds.length) {
-            setMessage(message, "Select at least one instrument.", "error");
+        const instrumentDetails = [...document.querySelectorAll(".maintenance-instrument-detail:not(.maintenance-checklist-detail)")].map(section => ({
+            instrument_id: Number(section.dataset.instrumentId),
+            issue: section.querySelector('[data-field="issue"]').value.trim(),
+            action_done: section.querySelector('[data-field="action_done"]').value.trim(),
+            recommendation_type: section.querySelector('[data-field="recommendation_type"]').value,
+            recommendation: section.querySelector('[data-field="recommendation_type"]').value === "other"
+                ? section.querySelector('[data-field="recommendation"]').value.trim() || null
+                : null
+        }));
+        const checklistDetails = [...document.querySelectorAll(".maintenance-checklist-detail")].map(section => ({
+            check_code: section.dataset.checkCode,
+            issue: section.querySelector('[data-field="issue"]').value.trim(),
+            action_done: section.querySelector('[data-field="action_done"]').value.trim(),
+            recommendation: section.querySelector('[data-field="recommendation"]').value.trim() || null
+        })).filter((detail) => detail.issue || detail.action_done || detail.recommendation);
+        const qcResolutionLinks = [...document.querySelectorAll("input[data-qc-resolution-link]:checked")]
+            .map((input) => {
+                const resolution = document.getElementById(
+                    `qc-resolution-${input.dataset.instrumentId}-${input.value}`
+                );
+                return {
+                    suspected_data_id: Number(input.value),
+                    instrument_id: Number(input.dataset.instrumentId),
+                    maintenance_outcome: resolution.querySelector('[data-qc-field="maintenance_outcome"]').value,
+                    maintenance_findings: resolution.querySelector('[data-qc-field="maintenance_findings"]').value.trim() || null,
+                    how_solved: resolution.querySelector('[data-qc-field="how_solved"]').value.trim() || null,
+                    way_forward: resolution.querySelector('[data-qc-field="way_forward"]').value.trim() || null,
+                };
+            });
+        if (!instrumentDetails.length && !checklistDetails.length) {
+            setMessage(message, "Enter maintenance details for an installed instrument or station check.", "error");
+            return;
+        }
+        const incompleteChecklist = checklistDetails.find((detail) => !detail.issue || !detail.action_done);
+        if (incompleteChecklist) {
+            setMessage(message, "Each completed station or additional check needs both findings and performed activities.", "error");
             return;
         }
 
         const editId = document.getElementById("maintenanceEditId").value;
+        const station = selectedMaintenanceStation();
+        const maintenanceTeamId = Number(document.getElementById("maintenanceTeamId").value);
+        if (!maintenanceTeamId) {
+            setMessage(message, "Select a maintenance team scheduled for this station district and date.", "error");
+            return;
+        }
+        const isAutomaticRainGauge = station?.station_category === "Automatic Rain Gauge";
+        const argDataFile = document.getElementById("argDownloadedDataFile").files[0];
+        if (isAutomaticRainGauge && !argDataFile && !editingMaintenanceArgDownload) {
+            setMessage(message, "Attach the downloaded data from this Automatic Rain Gauge before saving.", "error");
+            return;
+        }
         setMessage(message, "Saving...");
         const record = {
             station_id: Number(document.getElementById("stationId").value),
             maintenance_date: document.getElementById("maintenanceDate").value,
-            instrument_ids: instrumentIds,
-            instrument_details: [...document.querySelectorAll(".maintenance-instrument-detail")].map(section => ({
-                instrument_id: Number(section.dataset.instrumentId),
-                issue: section.querySelector('[data-field="issue"]').value.trim(),
-                action_done: section.querySelector('[data-field="action_done"]').value.trim(),
-                recommendation: section.querySelector('[data-field="recommendation"]').value.trim() || null
-            })),
+            maintenance_team_id: maintenanceTeamId,
+            instrument_ids: instrumentDetails.map((detail) => detail.instrument_id),
+            instrument_details: instrumentDetails,
+            checklist_details: checklistDetails,
+            qc_resolution_links: qcResolutionLinks,
             technicians: document.getElementById("technicians").value.trim()
         };
         try {
@@ -582,12 +1377,80 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (!response.ok) {
                 throw new Error(await getErrorMessage(response, "Unable to save maintenance record"));
             }
+            const result = await response.json();
+            const maintenanceId = editId ? Number(editId) : Number(result.maintenance_id);
+            if (!editId) {
+                document.getElementById("maintenanceEditId").value = String(maintenanceId);
+                document.getElementById("maintenanceSubmit").textContent = "Save changes";
+                document.getElementById("cancelMaintenanceEdit").hidden = false;
+            }
+            if (isAutomaticRainGauge && argDataFile) {
+                setMessage(message, "Maintenance record saved. Uploading downloaded ARG data...");
+                try {
+                    await uploadArgDownloadedData(maintenanceId, argDataFile);
+                } catch (error) {
+                    await loadMaintenanceRecords();
+                    setMessage(message,
+                        `Maintenance record saved, but the downloaded ARG data was not uploaded: ${error.message}`,
+                        "error");
+                    return;
+                }
+            }
             resetMaintenanceForm();
-            setMessage(message, editId ? "Maintenance record updated." : "Maintenance record saved.", "success");
+            const qcTransferNote = result.qc_issues_transferred
+                ? ` ${result.qc_issues_transferred} QC issue${result.qc_issues_transferred === 1 ? " was" : "s were"} moved to Under Review.`
+                : "";
+            setMessage(message, (isAutomaticRainGauge
+                ? "Maintenance record and downloaded ARG data saved."
+                : (editId ? "Maintenance record updated." : "Maintenance record saved.")) + qcTransferNote, "success");
             await loadMaintenanceRecords();
         } catch (error) {
             setMessage(message, error.message, "error");
         }
+    });
+
+    document.getElementById("maintenanceTeamForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const teamMessage = document.getElementById("maintenanceTeamMessage");
+        const memberUserIds = [...document.querySelectorAll("#maintenanceTeamMembers input:checked")]
+            .map((input) => Number(input.value));
+        if (!memberUserIds.length) {
+            setMessage(teamMessage, "Choose at least one maintenance team member.", "error");
+            return;
+        }
+        const districts = [...selectedMaintenanceTeamDistricts];
+        if (!districts.length) {
+            setMessage(teamMessage, "Choose at least one district covered by this team.", "error");
+            return;
+        }
+        const periodStart = document.getElementById("maintenanceTeamPeriodStart").value;
+        const periodEnd = document.getElementById("maintenanceTeamPeriodEnd").value;
+        if (periodEnd < periodStart) {
+            setMessage(teamMessage, "The maintenance period end cannot be before the start date.", "error");
+            return;
+        }
+        const editId = document.getElementById("maintenanceTeamEditId").value;
+        const payload = {
+            team_name: document.getElementById("maintenanceTeamName").value.trim(),
+            districts,
+            period_start: periodStart,
+            period_end: periodEnd,
+            member_user_ids: memberUserIds,
+        };
+        setMessage(teamMessage, "Saving maintenance team...");
+        const response = await apiFetch(editId ? `/maintenance-teams/${editId}` : "/maintenance-teams", {
+            method: editId ? "PUT" : "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+            setMessage(teamMessage, await getErrorMessage(response, "Unable to save maintenance team"), "error");
+            return;
+        }
+        resetMaintenanceTeamForm();
+        await loadMaintenanceTeamSetup();
+        await loadAvailableMaintenanceTeams();
+        setMessage(teamMessage, editId ? "Maintenance team updated." : "Maintenance team scheduled.", "success");
     });
 
     document.getElementById("maintenanceReportForm").addEventListener("submit", async (event) => {
@@ -607,7 +1470,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         const parameters = new URLSearchParams({
             period_start: start,
             period_end: end,
-            station_ids: Array.from(selectedMaintenanceReportStationIds).join(","),
+            station_ids: selectedMaintenanceReportIds().join(","),
+            station_scope: document.getElementById("reportStationScope").value,
             filename: file.name
         });
         const notes = document.getElementById("maintenanceReportNotes").value.trim();
@@ -628,6 +1492,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     document.getElementById("cancelMaintenanceEdit").addEventListener("click", resetMaintenanceForm);
+    document.getElementById("cancelMaintenanceTeamEdit").addEventListener("click", resetMaintenanceTeamForm);
+    document.getElementById("maintenanceTeamDistrictSearch").addEventListener(
+        "input",
+        () => renderMaintenanceTeamDistricts()
+    );
+    document.getElementById("maintenanceStationSearch").addEventListener("input", () => {
+        const selectedStationId = Number(document.getElementById("stationId").value);
+        renderMaintenanceStationOptions();
+        if (Number(document.getElementById("stationId").value) !== selectedStationId) {
+            document.getElementById("stationId").dispatchEvent(new Event("change"));
+        }
+    });
     document.getElementById("refreshMaintenance").addEventListener("click", loadMaintenanceRecords);
     document.getElementById("stationFilter").addEventListener("change", () => {
         maintenanceCollection.page = 1;
@@ -665,10 +1541,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     document.getElementById("stationId").addEventListener(
         "change",
-        () => renderMaintenanceInstrumentOptions()
+        () => {
+            updateArgDownloadedDataSection();
+            loadInstalledMaintenanceInstruments();
+            loadAvailableMaintenanceTeams();
+        }
     );
+    document.getElementById("maintenanceDate").addEventListener("change", () => {
+        document.querySelectorAll("input[data-qc-resolution-date]").forEach((input) => {
+            input.value = document.getElementById("maintenanceDate").value;
+        });
+        loadAvailableMaintenanceTeams();
+    });
+    document.getElementById("maintenanceTeamId").addEventListener("change", updateMaintenanceTechnicians);
     document.getElementById("reportStationSearch").addEventListener(
         "input",
         renderMaintenanceReportStationOptions
+    );
+    document.getElementById("reportStationScope").addEventListener(
+        "change", updateMaintenanceReportScope
     );
 });

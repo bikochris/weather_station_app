@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pre-maintenance reports | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Pre-maintenance reports | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261020individual">
 </head>
 <body>
     <header class="app-header">
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a href="index.html">Home</a>
@@ -56,6 +56,7 @@
                 </div>
                 <fieldset class="span-2">
                     <legend>Stations covered by this report</legend>
+                    <div class="field report-station-scope"><label for="reportStationScope">Show stations</label><select id="reportStationScope"><option value="aws_site">AWS and same-site manual</option><option value="all">All stations</option></select></div>
                     <div class="report-station-picker">
                         <div class="report-district-panel">
                             <strong>District</strong>
@@ -183,6 +184,7 @@
 
     <script src="js/config.js"></script>
     <script src="js/api.js?v=20261014dataupload"></script>
-    <script src="js/pre-maintenance-reports.js?v=20261012panels"></script>
+    <script src="js/maintenance-report-sites.js?v=20261020individual"></script>
+    <script src="js/pre-maintenance-reports.js?v=20261020individual"></script>
 </body>
 </html>

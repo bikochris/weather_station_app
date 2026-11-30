@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Extreme | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261115extremes">
+</head>
+<body>
+<header class="app-header"><div class="header-inner">
+    <div><p class="eyebrow">Observation analysis</p><h1>Weather Stations Management System</h1></div>
+    <nav aria-label="Primary navigation">
+        <a href="index.html">Home</a><a href="stations.html">Stations</a><a href="sites.html">Sites</a><a href="maintenance.html">Maintenance</a><a href="station-inspections.html">Inspections</a><a href="discussions.html">Discussions</a><a href="suspected-data.html">QC</a><a href="instruments.html">Instruments</a><a href="station-instruments.html">Station instruments</a><a href="volunteer-data.html">Volunteer data</a><a href="reporting-status.html">Reporting</a><a href="data-counts.html">Data counts</a><a class="active" href="extremes.html">Extreme</a><a href="data-requests.html">Requests</a><a href="kpi.html">Dashboard</a><a href="search.html">Search</a><a class="user-directory-access" href="users.html" hidden>Users</a>
+    </nav>
+    <div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div>
+</div></header>
+<main class="dashboard-layout"><div class="dashboard-content">
+    <section><div class="section-heading"><div><p class="eyebrow">Uploaded observations</p><h2>Station extremes</h2><p class="muted">Minimum and maximum numeric values for each uploaded element at each station. New uploads automatically update matching station, element, and timestamp values.</p></div></div>
+        <div class="filter-bar analytics-filter">
+            <div class="field"><label for="extremeCategory">Station category</label><select id="extremeCategory"><option value="">All categories</option></select></div>
+            <div class="field"><label for="extremeStation">Station</label><select id="extremeStation"><option value="">All stations</option></select></div>
+            <div class="field"><label for="extremeElement">Element</label><select id="extremeElement"><option value="">All elements</option></select></div>
+            <div class="field"><label for="extremeStart">From day</label><input id="extremeStart" type="date"></div>
+            <div class="field"><label for="extremeEnd">To day</label><input id="extremeEnd" type="date"></div>
+            <button class="secondary-button" id="applyExtremeFilters" type="button">Apply</button>
+            <button class="secondary-button" id="downloadExtremes" type="button">Download CSV</button>
+        </div>
+        <p id="extremeMessage" class="message" role="status" aria-live="polite"></p>
+        <h3>Overall extremes across selected stations</h3>
+        <p class="muted">Results are grouped by element so values with different units are not mixed.</p>
+        <div class="table-wrap"><table id="overallExtremeTable"><thead><tr><th>Element</th><th>Overall minimum</th><th>Station</th><th>Recorded on</th><th>Overall maximum</th><th>Station</th><th>Recorded on</th><th>Stations</th><th>Readings</th></tr></thead><tbody id="overallExtremeRows"><tr><td colspan="9">Loading overall extremes...</td></tr></tbody></table></div>
+        <h3>Extremes by station</h3>
+        <div class="table-wrap"><table id="extremeTable"><thead><tr><th>Station</th><th>District</th><th>Station category</th><th>Element</th><th>Minimum</th><th>Minimum recorded on</th><th>Maximum</th><th>Maximum recorded on</th><th>Readings</th><th>Data from</th><th>Data to</th></tr></thead><tbody id="extremeRows"><tr><td colspan="11">Loading uploaded extremes...</td></tr></tbody></table></div>
+    </section>
+</div><aside class="dashboard-sidebar" aria-label="Extreme value summary"><p class="eyebrow">Current filter</p><h2>Extreme summary</h2><div class="metric-grid"><div class="metric-item"><span>Stations</span><strong id="extremeStationMetric">0</strong></div><div class="metric-item"><span>Elements</span><strong id="extremeElementMetric">0</strong></div><div class="metric-item"><span>Station-element rows</span><strong id="extremeEntryMetric">0</strong></div><div class="metric-item"><span>Uploaded readings</span><strong id="extremeReadingMetric">0</strong></div></div></aside></main>
+<script src="js/config.js"></script><script src="js/api.js?v=20261115extremes"></script><script src="js/extremes.js?v=20261115overall"></script>
+</body>
+</html>

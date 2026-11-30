@@ -79,6 +79,27 @@ class RecordHistoryTests(unittest.TestCase):
         values = connection.cursor.return_value.execute.call_args.args[1]
         self.assertIsNone(values[5])
 
+    def test_other_account_first_edit_does_not_require_reason(self):
+        connection = MagicMock()
+        connection.cursor.return_value.fetchone.return_value = None
+        record_entity_edit(connection, "stations", 5,
+                           {"created_by_user_id": 1, "status": "Operational"},
+                           {"created_by_user_id": 1, "status": "Suspended"},
+                           {"user_id": 2, "username": "reviewer"})
+        calls = connection.cursor.return_value.execute.call_args_list
+        self.assertIn("record_edit_history", calls[0].args[0])
+        self.assertIsNone(calls[-1].args[1][5])
+
+    def test_other_account_second_edit_requires_reason(self):
+        connection = MagicMock()
+        connection.cursor.return_value.fetchone.return_value = (1,)
+        with self.assertRaises(HTTPException) as error:
+            record_entity_edit(connection, "stations", 5,
+                               {"created_by_user_id": 1, "status": "Operational"},
+                               {"created_by_user_id": 1, "status": "Suspended"},
+                               {"user_id": 2, "username": "reviewer"})
+        self.assertEqual(error.exception.status_code, 422)
+
     def test_first_volunteer_file_does_not_require_reason(self):
         connection = MagicMock()
         before = {"files": [], "comments": []}

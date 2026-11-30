@@ -5,6 +5,44 @@ from .catalog_schedule_20261015 import registry_records
 RESERVED_CLOUD_IDS = "116 117 118 120 121 122 124 125 126 128 129 130".split()
 CLOUD_PARAMETER_IDS = set(RESERVED_CLOUD_IDS) | {"190", "193", "195", "115", "191", "192", "194", "170", "201", "171"}
 
+
+def remove_incorrect_aws_thermohygrography_defaults(cursor):
+    """Remove untouched System defaults from AWS; keep Principal Station assignments."""
+    cursor.execute("""SELECT si.station_instrument_id FROM station_instruments si
+        JOIN stations s ON s.station_id=si.station_id
+        JOIN instruments i ON i.instrument_id=si.instrument_id
+        WHERE i.instrument_name='Thermohygrography'
+          AND s.station_category='Automatic Weather station'
+          AND si.recorded_by_username='System'
+          AND si.updated_by_user_id IS NULL AND si.updated_by_username IS NULL
+          AND si.created_by_user_id IS NULL
+          AND si.comment='Category default: assumed operational baseline; installation date not supplied.'
+          AND si.status='Operational'
+          AND si.model IS NULL AND si.manufacturer IS NULL AND si.serial_number IS NULL
+          AND si.installation_date IS NULL AND si.calibration_date IS NULL
+          AND si.replacement_date IS NULL AND si.calibration_replacement_date IS NULL
+          AND si.recommended_calibration_date IS NULL
+          AND si.recommended_replacement_date IS NULL
+          AND si.data_logger_ports IS NULL AND si.algorithm IS NULL
+          AND si.wiring_colors IS NULL
+          AND NOT EXISTS (SELECT 1 FROM record_edit_history h
+              WHERE h.entity_type='station_instruments'
+                AND h.entity_id=CAST(si.station_instrument_id AS CHAR))
+          AND NOT EXISTS (SELECT 1 FROM instrument_alert_deliveries d
+              WHERE d.station_instrument_id=si.station_instrument_id)
+          AND (SELECT COUNT(*) FROM station_instrument_availability a
+              WHERE a.station_instrument_id=si.station_instrument_id)=1
+          AND EXISTS (SELECT 1 FROM station_instrument_availability a
+              WHERE a.station_instrument_id=si.station_instrument_id
+                AND a.effective_date='1900-01-01' AND a.status='Operational'
+                AND a.recorded_by_username='System')
+        FOR UPDATE""")
+    ids = [row[0] for row in cursor.fetchall()]
+    if ids:
+        cursor.executemany("DELETE FROM station_instruments WHERE station_instrument_id=%s",
+                           [(item,) for item in ids])
+    return len(ids)
+
 # Initial mappings follow the latest owner-approved table, never overwrite edits.
 INITIAL_ELEMENT_IDS = {}
 for _row in registry_records():

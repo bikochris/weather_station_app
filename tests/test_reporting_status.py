@@ -8,20 +8,23 @@ from fastapi import HTTPException
 
 from backend.main import (
     MonthlyReportingStatus, get_reporting_history, get_reporting_status,
-    reporting_percentage, save_reporting_status, delete_reporting_status,
+    get_reporting_stations, reporting_percentage, save_reporting_status, delete_reporting_status,
     upload_non_reported_station_file,
 )
 
 
 class ReportingStatusTests(unittest.TestCase):
-    def test_percentage_uses_operational_over_expected(self):
+    def test_percentage_calculates_a_share_of_expected_stations(self):
         self.assertEqual(reporting_percentage(8, 13), 61.5)
         self.assertIsNone(reporting_percentage(None, 10))
         self.assertEqual(reporting_percentage(0, 0), 0)
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([
+        {"report_month": "2026-09", "reported_stations": 9},
+    ], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_save_includes_operational_maintenance_and_suspended_in_expected(self, get_connection, _ensure):
+    def test_save_includes_operational_maintenance_and_suspended_in_expected(self, get_connection, _ensure, _uploaded):
         connection = get_connection.return_value
         connection.cursor.return_value.fetchone.side_effect = [
             {"operational_stations": 8, "under_maintenance_stations": 2, "suspended_stations": 3},
@@ -39,25 +42,33 @@ class ReportingStatusTests(unittest.TestCase):
         self.assertEqual(json.loads(audit[4])["reported_stations"], 9)
         connection.commit.assert_called_once()
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([
+        {"report_month": "2026-09", "reported_stations": 9},
+    ], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_reported_cannot_exceed_expected(self, get_connection, _ensure):
-        get_connection.return_value.cursor.return_value.fetchone.return_value = {
-            "operational_stations": 8, "under_maintenance_stations": 2, "suspended_stations": 3,
-        }
+    def test_save_uses_uploaded_total_instead_of_a_client_value(self, get_connection, _ensure, _uploaded):
+        connection = get_connection.return_value
+        connection.cursor.return_value.fetchone.side_effect = [
+            {"operational_stations": 8, "under_maintenance_stations": 2, "suspended_stations": 3},
+            None,
+            {"reporting_status_id": 4, "report_month": "2026-09", "reported_stations": 9, "notes": None},
+        ]
         item = MonthlyReportingStatus(report_month="2026-09", reported_stations=14)
-        with self.assertRaises(HTTPException) as error:
-            save_reporting_status(item, {"user_id": 1, "username": "tester"})
-        self.assertEqual(error.exception.status_code, 400)
+        save_reporting_status(item, {"user_id": 1, "username": "tester"})
+        values = next(call.args[1] for call in connection.cursor.return_value.execute.call_args_list
+                      if "INSERT INTO monthly_reporting_status" in call.args[0])
+        self.assertEqual(values[5], 9)
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_read_keeps_legacy_percentage_unavailable(self, get_connection, _ensure):
+    def test_read_keeps_legacy_percentage_unavailable(self, get_connection, _ensure, _uploaded):
         cursor = get_connection.return_value.cursor.return_value
         cursor.fetchone.return_value = {"total_stations": 15, "operational_stations": 8,
                                         "under_maintenance_stations": 2, "suspended_stations": 3,
                                         "closed_stations": 2}
-        cursor.fetchall.side_effect = [[
+        cursor.fetchall.side_effect = [[], [
             {"report_month": "2026-09", "expected_stations": 8, "operational_stations": None,
              "under_maintenance_stations": None, "suspended_stations": None, "reported_stations": 7},
             {"report_month": "2026-10", "expected_stations": 10, "operational_stations": 8,
@@ -69,29 +80,58 @@ class ReportingStatusTests(unittest.TestCase):
         self.assertEqual(result["total_stations"], 15)
         self.assertEqual(result["closed_stations"], 2)
         self.assertEqual(result["expected_stations"], 13)
-        self.assertEqual(result["current_reporting_percent"], 61.5)
-        self.assertIsNone(result["items"][0]["reporting_percent"])
-        self.assertIsNone(result["items"][0]["expected_stations"])
-        self.assertIsNone(result["items"][1]["reporting_percent"])
-        self.assertEqual(result["items"][2]["reporting_percent"], 61.5)
-        self.assertEqual(result["items"][2]["pending_stations"], 4)
+        self.assertEqual(result["current_reporting_percent"], 69.2)
+        items = {item["report_month"]: item for item in result["items"]}
+        self.assertIsNone(items["2026-09"]["reporting_percent"])
+        self.assertIsNone(items["2026-09"]["expected_stations"])
+        self.assertIsNone(items["2026-10"]["reporting_percent"])
+        self.assertEqual(items["2026-11"]["reporting_percent"], 69.2)
+        self.assertEqual(items["2026-11"]["pending_stations"], 4)
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_current_panel_does_not_depend_on_monthly_records(self, get_connection, _ensure):
+    def test_current_panel_does_not_depend_on_monthly_records(self, get_connection, _ensure, _uploaded):
         cursor = get_connection.return_value.cursor.return_value
         cursor.fetchone.return_value = {"total_stations": 4, "operational_stations": 2,
                                         "under_maintenance_stations": 1, "suspended_stations": 1,
                                         "closed_stations": 0}
-        cursor.fetchall.side_effect = [[], []]
+        cursor.fetchall.side_effect = [[], [], []]
         result = get_reporting_status({"department": "Admin"})
         self.assertEqual(result["items"], [])
         self.assertEqual(result["expected_stations"], 4)
-        self.assertEqual(result["current_reporting_percent"], 50.0)
+        self.assertEqual(result["current_reporting_percent"], 0)
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([
+        {"report_month": "2026-09", "reported_stations": 2, "station_codes": ["A", "C"]},
+    ], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_edit_records_previous_and_new_values(self, get_connection, _ensure):
+    def test_station_details_filter_by_category_and_reporting_state(self, get_connection, _ensure, _uploaded):
+        cursor = get_connection.return_value.cursor.return_value
+        cursor.fetchall.return_value = [
+            {"station_id": 1, "station_code": "A", "station_name": "Automatic", "district": "Gasabo",
+             "station_category": "Automatic Weather station", "status": "Operational"},
+            {"station_id": 2, "station_code": "B", "station_name": "Manual", "district": "Bugesera",
+             "station_category": "Rainfall Station", "status": "Under maintenance"},
+            {"station_id": 3, "station_code": "C", "station_name": "Rain", "district": "Bugesera",
+             "station_category": "Rainfall Station", "status": "Suspended"},
+        ]
+        result = get_reporting_stations(
+            report_month="2026-09", station_category="Rainfall Station", reporting_state="non_reported", _user={}
+        )
+        self.assertEqual([item["station_code"] for item in result["items"]], ["B"])
+        self.assertEqual(result["items"][0]["reporting_status"], "Non-reported")
+        self.assertEqual(result["summary"], {
+            "reported": 1, "non_reported": 1, "under_maintenance": 1, "suspended": 1,
+        })
+
+    @patch("backend.main.uploaded_reporting_counts", return_value=([
+        {"report_month": "2026-09", "reported_stations": 9},
+    ], []))
+    @patch("backend.main.ensure_application_tables")
+    @patch("backend.main.get_connection")
+    def test_edit_records_previous_and_new_values(self, get_connection, _ensure, _uploaded):
         connection = get_connection.return_value
         connection.cursor.return_value.fetchone.side_effect = [
             {"operational_stations": 8, "under_maintenance_stations": 2, "suspended_stations": 3},
@@ -107,9 +147,12 @@ class ReportingStatusTests(unittest.TestCase):
         self.assertEqual(json.loads(audit[4])["reported_stations"], 9)
         self.assertEqual(audit[7], "Corrected monthly total")
 
+    @patch("backend.main.uploaded_reporting_counts", return_value=([
+        {"report_month": "2026-09", "reported_stations": 9},
+    ], []))
     @patch("backend.main.ensure_application_tables")
     @patch("backend.main.get_connection")
-    def test_edit_requires_reason(self, get_connection, _ensure):
+    def test_edit_requires_reason(self, get_connection, _ensure, _uploaded):
         connection = get_connection.return_value
         connection.cursor.return_value.fetchone.side_effect = [
             {"operational_stations": 8, "under_maintenance_stations": 2, "suspended_stations": 3},

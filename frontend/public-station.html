@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Station information | Weather Stations Management System</title>
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="css/public-station.css?v=20261022">
+</head>
+<body>
+    <header class="public-header">
+        <div class="public-header-inner">
+            <img src="assets/meteo-logos.png" alt="Rwanda Meteorology" class="public-logo">
+            <strong>Weather Stations Management System</strong>
+        </div>
+    </header>
+    <main>
+        <section id="stationGate" class="station-gate">
+            <div class="gate-inner">
+                <p class="eyebrow">Station record</p>
+                <h1>Station information</h1>
+                <form id="stationGateForm">
+                    <label for="stationCode">Station ID</label>
+                    <div class="gate-form-row"><input id="stationCode" name="station_code" autocomplete="off" required maxlength="50" autofocus><button type="submit">Open station</button></div>
+                </form>
+                <p id="gateMessage" role="alert" aria-live="polite"></p>
+            </div>
+        </section>
+        <div id="stationReport" class="station-report" hidden>
+            <div class="report-heading">
+                <div><p class="eyebrow">Station profile</p><h1 id="stationName"></h1><p id="stationSubtitle"></p></div>
+                <span id="stationStatus" class="station-status"></span>
+            </div>
+            <dl id="stationHighlights" class="highlights"></dl>
+            <nav class="report-nav" aria-label="Station sections"><a href="#stationSite">Station and site</a><a href="#stationPhotos">Photos</a><a href="#stationData">Observations</a><a href="#stationAssets">Instruments</a><a href="#stationOperations">Operations</a><a href="#stationPeople">People</a></nav>
+            <section id="stationSite" class="report-section"><h2>Station and site</h2><div class="site-layout"><dl id="stationFacts" class="facts"></dl><div id="stationMap" class="station-map" aria-label="Station location on map"></div></div><div id="colocatedStations"></div></section>
+            <section id="stationPhotos" class="report-section"><h2>Station photos</h2><div id="stationPhotoGrid" class="photo-grid"></div></section>
+            <section id="stationData" class="report-section"><h2>Observations and performance</h2><div class="data-grid"><div><h3>Uploaded observations</h3><div id="stationObservations"></div></div><div><h3>Data availability</h3><div id="stationAvailability"></div></div></div><h3>Monthly performance</h3><div id="stationPerformance"></div></section>
+            <section id="stationAssets" class="report-section"><h2>Installed instruments</h2><div id="stationInstruments"></div></section>
+            <section id="stationOperations" class="report-section"><h2>Operations and quality</h2><h3>Maintenance</h3><div id="stationMaintenance"></div><h3>Inspections</h3><div id="stationInspections"></div><h3>Data quality issues</h3><div id="stationQuality"></div></section>
+            <section id="stationPeople" class="report-section"><h2>People and visits</h2><dl id="stationPeopleSummary" class="highlights"></dl></section>
+        </div>
+    </main>
+    <script src="js/config.js"></script>
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="js/public-station.js?v=20261022"></script>
+</body>
+</html>

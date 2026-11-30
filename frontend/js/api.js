@@ -124,8 +124,12 @@ async function apiFetch(path, options = {}) {
     const method = (options.method || "GET").toUpperCase();
 
     const requiresEditReason = options.requiresEditReason ?? needsEditReason(path, method);
-    const reason = options.editReason || (requiresEditReason ? await requestEditReason() : null);
-    if (requiresEditReason && !reason) {
+    const deferredReason = method === "PUT" || method === "PATCH" ||
+        (method === "POST" && (/^\/station-inspections\/\d+\/actions(?:\?|$)/.test(path) ||
+            /^\/reporting-status(?:\/non-reported-file)?(?:\?|$)/.test(path) ||
+            /^\/volunteer-data\/files(?:\?|$)/.test(path)));
+    const reason = options.editReason || (requiresEditReason && !deferredReason ? await requestEditReason() : null);
+    if (requiresEditReason && !deferredReason && !reason) {
         return new Response(JSON.stringify({detail: "Change cancelled"}), {
             status: 400, headers: {"Content-Type": "application/json"}
         });
@@ -136,11 +140,23 @@ async function apiFetch(path, options = {}) {
         headers.set("Authorization", `Bearer ${token}`);
     }
 
-    const response = await fetch(`${API_URL}${path}`, {
+    let response = await fetch(`${API_URL}${path}`, {
         ...options,
         headers,
         cache: options.cache || "no-store"
     });
+
+    if (deferredReason && !reason && response.status === 422) {
+        const error = await response.clone().json().catch(() => ({}));
+        if (error.detail === "Explain the reason for this edit") {
+            const retryReason = await requestEditReason();
+            if (!retryReason) return new Response(JSON.stringify({detail: "Change cancelled"}), {
+                status: 400, headers: {"Content-Type": "application/json"}
+            });
+            headers.set("X-Edit-Reason", encodeURIComponent(retryReason.trim()));
+            response = await fetch(`${API_URL}${path}`, {...options, headers, cache: options.cache || "no-store"});
+        }
+    }
 
     if (response.status === 401) {
         clearAccessToken();
@@ -232,7 +248,17 @@ async function requireSession() {
         pages?.add("station-performance-upload.html");
         pages?.add("manual-automatic.html");
         pages?.add("rainfall-wind.html");
+        pages?.add("extremes.html");
+        pages?.add("station-profile.html");
+        pages?.add("memo-tcs.html");
+        pages?.add("internal-audit.html");
+        pages?.add("external-audit.html");
+        pages?.add("iso-9001.html");
+        pages?.add("return-forms.html");
     });
+    for (const role of ["Data Quality Control Officer", "Observation Processing Officer", "Observation Supervisor at HQ"]) {
+        allowedPages[role].add("rainfall-report.html");
+    }
     const currentPage = window.location.pathname.split("/").pop() || "index.html";
     if (ADMIN_ONLY_PAGES.has(currentPage) && !isITUser()) {
         window.location.href = "index.html";
@@ -338,7 +364,7 @@ function revealPagePanel(element, options = {behavior: "smooth", block: "start"}
 function initializeCollapsibleFields() {
     const main = document.querySelector("main");
     const pageName = window.location.pathname.split("/").pop() || "index.html";
-    if (!main || pageName === "index.html" || document.body.classList.contains("auth-page")) return;
+    if (!main || ["index.html", "station-profile.html", "rainfall-report.html", "memo-tcs.html", "iso-9001.html"].includes(pageName) || document.body.classList.contains("auth-page")) return;
     document.body.classList.add("section-menu-page");
     const icons = {
         "stations.html": "radio-tower", "sites.html": "map-pinned", "maintenance.html": "wrench",
@@ -349,7 +375,7 @@ function initializeCollapsibleFields() {
         "instruments.html": "package-search", "station-instruments.html": "package-search",
         "instrument-status-summary.html": "gauge", "suspected-data.html": "shield-check",
         "data-counts.html": "chart-no-axes-combined", "data-requests.html": "inbox",
-        "reporting-status.html": "chart-no-axes-combined", "station-performance.html": "gauge", "station-performance-upload.html": "gauge", "manual-automatic.html": "chart-no-axes-combined", "rainfall-wind.html": "gauge", "search.html": "search"
+        "reporting-status.html": "chart-no-axes-combined", "station-performance.html": "gauge", "station-performance-upload.html": "gauge", "manual-automatic.html": "chart-no-axes-combined", "rainfall-wind.html": "gauge", "rainfall-report.html": "chart-no-axes-combined", "search.html": "search"
     };
     const selector = "form, .filter-bar, .table-tools, .table-toolbar, .import-tools, .deleted-filter-grid, .section-heading > .field, .section-heading > .action-group:has(input)";
     function sectionDescription(label, target) {
@@ -373,7 +399,7 @@ function initializeCollapsibleFields() {
             "users.html": "Application accounts, assigned stations, and access roles.",
             "station-visitors.html": "Visit dates, institutions, missions, and visitor numbers.",
             "station-volunteers.html": "Station volunteers, contact details, and payment accounts.",
-            "data-counts.html": "Monthly data records grouped by station category.",
+            "data-counts.html": "Uploaded numeric observations grouped by station category and month.",
             "station-performance.html": "Monthly station scores and supporting assessment reports.",
             "data-requests.html": "Data requests, requester categories, and fiscal-period totals."
         };
@@ -577,10 +603,15 @@ function initializeShell() {
         if (anchor) {
             const pages = [
                 ["data-counts.html", "Data counts"],
+                ["extremes.html", "Extreme"],
                 ["station-performance.html", "Station performance"],
                 ["station-performance-upload.html", "Performance by data upload"],
                 ["manual-automatic.html", "Manual vs Automatic Weather Stations"],
                 ["rainfall-wind.html", "Rainfall Wind Monitoring"],
+                ["rainfall-report.html", "Rainfall report"],
+                ["memo-tcs.html", "Travel clearances"],
+                ["iso-9001.html", "ISO 9001:2015"],
+                ["return-forms.html", "Return forms"],
                 ["instrument-status-summary.html", "Instrument summary"],
                 ["maintenance-summary.html", "Maintenance summary"],
                 ["station-visitors.html", "Station visitors"],
@@ -617,6 +648,7 @@ function initializeShell() {
 
 
 const PAGE_HELP = {
+    "memo-tcs.html": ["Travel clearances", "Maintain staff identity, bank and job-level details and one-way public transport fares by destination district. Add staff to a mission, set daily days and overnight districts, and calculate individual allowances. Enter each person's workplace distance; allowances are only calculated beyond 30 km. TC downloads use saved staff identity and bank details."],
     "manual-automatic.html": ["Manual vs Automatic Weather Stations", "Compare stations sharing latitude, longitude and elevation. Start and end days are both included. Hourly comparisons match manual and automatic readings at exactly minute 00. Daily temperature extrema and rainfall totals use all available numeric automatic readings from 08:00 to the next 08:00, even when readings are missing. No automatic QC rejection, tolerance classification or normalization is applied; unusual numeric measurements remain visible for review. Reading counts show how much data contributed. Element choices include comparisons with saved observations at both stations in the selected pairs. Wind roses match simultaneous hourly readings and display station names. Charts use the displayed minimum/maximum values. Click a chart or use Enter and arrow keys to inspect values. Choose hourly, daily, weekly or monthly periods and line, column, area or scatter charts. New uploads replace matching numeric station/element/timestamp readings without altering historical performance reports. CSV uses applied filters."],
     "rainfall-wind.html": ["Rainfall Wind Monitoring", "Review rainfall records and daily totals from all available numeric observations. Daily rainfall uses 08:00 to the next 08:00; manual element 5 is a daily total labelled by the starting day. Missing readings do not suppress available totals. Wind uses exact-hour manual 196 and automatic 1092 readings in their supplied units; these may be averages, not gusts. Both selected days are included. Geographic maps automatically include all stations your account can access for those dates, independently of the table's station filter. A manual station is preferred at a shared site; an automatic station is not substituted when that manual station has no readings. Gray dots mean no reading, not zero. Filled bands are IDW estimates within station coverage, not observed district totals. At least three non-collinear locations with readings are needed for an estimated surface. Station/time heatmaps remain available below each geographic map. Choose hourly, daily, weekly or monthly series and export filtered CSV. Original files and historical performance reports remain unchanged."],
     "ideas.html": ["Ideas", "Record a title, idea date, description, expected benefit, and next steps. Track proposals through review, acceptance, and implementation. Everyone can view and add ideas; only the creator or Admin can edit or delete. Search, combine filters, sort columns, export the register with optional edit history, or expand a row to review changes."],
@@ -624,6 +656,8 @@ const PAGE_HELP = {
     "agenda.html": ["Agenda", "Record an agenda item, due date, priority, status, progress, and tracking notes. Overdue items are red and items due within seven days are amber. Update your own items as work progresses; Admin can manage every item. Filter, sort, export, or open a row to view the reasons and details of earlier edits."],
     "login.html": ["Sign in", "Enter the username and password assigned to your account, then select Sign in. If this is your first sign-in, follow the prompt to replace your temporary password. Contact an administrator if you cannot access your account."],
     "index.html": ["Home", "Select a workspace tile or use the navigation to open the area you need. The tiles and navigation reflect the pages available to your account."],
+    "iso-9001.html": ["ISO 9001:2015", "Use this plain-language guide to review the standard’s quality-management requirements, the 2024 climate-action amendment, and related ISO guidance. For implementation or an audit, consult the licensed controlled standard."],
+    "return-forms.html": ["Return forms", "Register forms leaving a station and record every handover through Observation Supervisor at HQ, Data Processing, and Archive. The register preserves the responsible user, date, and note for each stage."],
     "stations.html": ["Stations", "Use the filters to find stations by location, category, or status. Open a row to view its edit history. Authorized users can add or edit a station, import records from the CSV template, and export the filtered list."],
     "sites.html": ["Sites", "Sites group stations that share a location. Filter the list to find a site, inspect its stations, and export the displayed results when needed."],
     "maintenance.html": ["Maintenance", "Choose a station and date, then select each serviced instrument and enter its issue, action, and recommendation. Maintenance reports are uploaded separately and may cover several stations. Use the history table to review past work. Administrators can configure category frequency targets."],
@@ -633,7 +667,8 @@ const PAGE_HELP = {
     "suspected-data.html": ["Quality control", "Report suspected data with the station and observation details. Follow the issue through resolution and final review. Use the filters to locate cases and export results where available."],
     "instruments.html": ["Instruments", "Manage the instrument catalog, including its category and parameters. Use the CSV template for bulk imports. This page defines instrument types; assign actual equipment to stations on Station instruments."],
     "station-instruments.html": ["Station instruments", "Assign an instrument to a station and record its model, status, installation and calibration dates. For sensing equipment, enter logger port, algorithm, and wiring information. Filter or export the inventory, and expand a row for its edit history."],
-    "data-counts.html": ["Data counts", "Choose a month, select one or more station categories, and enter the combined number of records. Review totals by month, fiscal quarter, and fiscal year. The fiscal year runs from July through June."],
+    "data-counts.html": ["Data counts", "View uploaded numeric observations by month and select one or more station categories. Totals are grouped by month, fiscal quarter, and fiscal year (July through June). Overlapping uploads count each station, element, and timestamp once."],
+    "extremes.html": ["Extreme", "Review the minimum and maximum numeric values supplied in uploaded observations for every element at each station. Filter by station category, station, element, or inclusive date range, then download the displayed results as CSV."],
     "instrument-status-summary.html": ["Instrument summary", "Filter by district, station, or instrument to review operational condition and upcoming calibration or replacement dates. The summary reflects the station instrument records."],
     "maintenance-summary.html": ["Maintenance summary", "Select a fiscal year and apply the district, station, or category filters. Quarter cells show maintenance completed against the configured target. Open a row to see recorded maintenance dates, and export the filtered summary."],
     "station-visitors.html": ["Station visitors", "Record the visit date, station, institution or school, visitor category, mission, and number of visitors. Filter the register to review past visits. Administrators can manage visitor categories."],
@@ -690,8 +725,9 @@ function enhanceMultiFilter(select) {
     if (select.dataset.multiFilterReady) return;
     select.dataset.multiFilterReady = "true";
     const first = select.options[select.selectedIndex];
+    const separator = select.dataset.multiFilterSeparator || "|";
     const selected = new Set(first?.value && first.value !== "all" ? [first.value] : []);
-    const emptyValue = select.id === "deletedStatus" ? "all" : "";
+    const emptyValue = ["deletedStatus", "percentageMeasure"].includes(select.id) ? "all" : "";
     const label = select.closest(".field")?.querySelector("label")?.textContent.trim() || "Options";
     const details = document.createElement("details");
     details.className = "multi-filter";
@@ -788,10 +824,10 @@ function enhanceMultiFilter(select) {
     });
     Object.defineProperty(select, "value", {
         configurable: true,
-        get: () => [...selected].join("|") || emptyValue,
+        get: () => [...selected].join(separator) || emptyValue,
         set: value => {
             selected.clear();
-            String(value || "").split("|").filter(Boolean).forEach(part => selected.add(part));
+            String(value || "").split(separator).filter(Boolean).forEach(part => selected.add(part));
             render();
         }
     });
@@ -801,7 +837,8 @@ function enhanceMultiFilter(select) {
 
 
 function initializeMultiFilters() {
-    const supported = select => select.matches("select[id$='Filter'], select[id^='filter'], select[id^='deleted']")
+    const dropdownSelector = ".multi-filter, .data-category-filter, .upload-hours";
+    const supported = select => (select.matches("select[id$='Filter'], select[id^='filter'], select[id^='deleted']") || select.id === "percentageMeasure")
         && !["deletedPageSize"].includes(select.id);
     const scan = node => {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -814,13 +851,13 @@ function initializeMultiFilters() {
     new MutationObserver(records => records.forEach(record =>
         record.addedNodes.forEach(scan))).observe(document.body, {childList: true, subtree: true});
     document.addEventListener("click", event => {
-        document.querySelectorAll(".multi-filter[open]").forEach(details => {
+        document.querySelectorAll(`${dropdownSelector}[open]`).forEach(details => {
             if (!details.contains(event.target)) details.open = false;
         });
     });
     document.addEventListener("keydown", event => {
         if (event.key === "Escape") {
-            document.querySelectorAll(".multi-filter[open]").forEach(details => {
+            document.querySelectorAll(`${dropdownSelector}[open]`).forEach(details => {
                 details.open = false;
                 details.querySelector("summary")?.focus();
             });
@@ -869,6 +906,12 @@ function notificationTarget(notification) {
     if (pages[notification.related_record_type]) return pages[notification.related_record_type];
     if (notification.related_record_type === "suspected_data") {
         return `suspected-data.html?record=${notification.related_record_id}`;
+    }
+    if (notification.related_record_type === "internal_audit") {
+        return `internal-audit.html?record=${notification.related_record_id}`;
+    }
+    if (notification.related_record_type === "external_audit") {
+        return `external-audit.html?record=${notification.related_record_id}`;
     }
     if (notification.related_record_type === "station_inspection") {
         return `station-inspections.html?record=${notification.related_record_id}`;

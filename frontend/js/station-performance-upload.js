@@ -1,9 +1,13 @@
 "use strict";
 (() => {
     const el = id => document.getElementById(id);
-    let config = null, stations = [], items = [], dirty = false, loadingConfig = false, saving = false, uploading = false, filtersReady = false, sequence = 0;
+    let config = null, stations = [], filterElements = [], items = [], previewedFile = null, dirty = false, loadingConfig = false, saving = false, uploading = false, filtersReady = false, sequence = 0;
     const node = (tag, text, className) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (className) n.className = className; return n; };
     const percent = value => value == null || !Number.isFinite(Number(value)) ? "-" : `${Number(value).toLocaleString(undefined, {maximumFractionDigits: 2})}%`;
+    const selectedMeasures = () => {
+        const selected = new Set(el("percentageMeasure").value.split("|").filter(value => value && value !== "all"));
+        return selected.size ? selected : new Set(["available", "passed", "none", "failed"]);
+    };
     const markDirty = () => { dirty = true; el("configDraft").textContent = "Unsaved changes"; };
     const noticeText = value => typeof value === "string" ? value : value?.message || value?.detail || value?.reason || "Review source observations.";
     function requireCatalogBackend(value) {
@@ -24,6 +28,54 @@
         select.replaceChildren();
         if (empty != null) select.add(new Option(empty, ""));
         entries.forEach(([value, label]) => select.add(new Option(label, String(value))));
+    }
+    const filterOrder = ["uploadDistrictFilter", "uploadCategoryFilter", "uploadStatusFilter", "uploadStationFilter", "uploadElementFilter"];
+    const selectedFilter = id => new Set(el(id).value.split("|").filter(Boolean));
+    function keepAvailableOptions(id, entries, empty) {
+        const select = el(id), previous = selectedFilter(id);
+        options(select, entries, empty);
+        const available = new Set(entries.map(([value]) => String(value)));
+        select.value = [...previous].filter(value => available.has(value)).join("|");
+    }
+    function cascadeFilters(changedId) {
+        const start = changedId ? filterOrder.indexOf(changedId) + 1 : 0;
+        if (start <= 0) keepAvailableOptions("uploadDistrictFilter",
+            [...new Set(stations.map(station => station.district).filter(Boolean))].sort().map(value => [value, value]), "All districts");
+        const districts = selectedFilter("uploadDistrictFilter");
+        const inDistricts = stations.filter(station => !districts.size || districts.has(station.district));
+        if (start <= 1) keepAvailableOptions("uploadCategoryFilter",
+            [...new Set(inDistricts.map(station => station.station_category).filter(Boolean))].sort().map(value => [value, value]), "All categories");
+        const categories = selectedFilter("uploadCategoryFilter");
+        const inCategories = inDistricts.filter(station => !categories.size || categories.has(station.station_category));
+        if (start <= 2) keepAvailableOptions("uploadStatusFilter",
+            [...new Set(inCategories.map(station => station.status).filter(Boolean))].sort().map(value => [value, value]), "All statuses");
+        const statuses = selectedFilter("uploadStatusFilter");
+        const inStatuses = inCategories.filter(station => !statuses.size || statuses.has(station.status));
+        if (start <= 3) keepAvailableOptions("uploadStationFilter",
+            inStatuses.map(station => [station.station_code, `${station.station_code} - ${station.station_name}`])
+                .sort((left, right) => left[1].localeCompare(right[1])), "All stations");
+        const chosenStations = selectedFilter("uploadStationFilter");
+        const eligibleCodes = new Set(inStatuses.filter(station => !chosenStations.size || chosenStations.has(String(station.station_code)))
+            .map(station => String(station.station_code)));
+        if (start <= 4) keepAvailableOptions("uploadElementFilter", filterElements
+            .filter(element => element.station_codes?.some(code => eligibleCodes.has(String(code))))
+            .map(element => [element.element_id, `${element.element_id} - ${element.element_name}`]), "All elements");
+    }
+    const workspace = window.observationWorkspace;
+    function captureFilters() {
+        return {districts: el("uploadDistrictFilter").value, categories: el("uploadCategoryFilter").value,
+            statuses: el("uploadStatusFilter").value, stations: el("uploadStationFilter").value,
+            elements: el("uploadElementFilter").value, pairs: "", comparisons: "",
+            start: el("uploadFrom").value ? `${el("uploadFrom").value}-01` : "",
+            end: el("uploadTo").value ? new Date(Date.UTC(...el("uploadTo").value.split("-").map(Number), 0)).toISOString().slice(0, 10) : ""};
+    }
+    function restoreFilters(saved) {
+        for (const [id, key] of [["uploadDistrictFilter", "districts"], ["uploadCategoryFilter", "categories"],
+            ["uploadStatusFilter", "statuses"], ["uploadStationFilter", "stations"], ["uploadElementFilter", "elements"]]) {
+            workspace.validSelection(el(id), saved[key]); cascadeFilters(id);
+        }
+        el("uploadFrom").value = saved.start?.slice(0, 7) || "";
+        el("uploadTo").value = saved.end?.slice(0, 7) || "";
     }
     function field(parent, caption, control) {
         const wrapper = node("div", null, "field"), label = node("label", caption);
@@ -72,6 +124,7 @@
     function renderParameters() {
         const container = el("parameterEditors"); container.replaceChildren();
         config.parameters.forEach((p, index) => {
+            if (el("configCategory").value && !(p.station_categories || []).includes(el("configCategory").value)) return;
             const group = node("fieldset", null, "upload-parameter"), legend = node("legend", `Parameter ${index + 1}`), grid = node("div", null, "upload-editor-grid");
             const code = textField(grid, "Element code", p.element_id, () => {}, true);
             code.addEventListener("change", () => {
@@ -203,6 +256,14 @@
                 config.station_statuses || ["Operational", "Under maintenance", "Suspended"], value => config.station_statuses = value, "Select statuses");
             const known = new Map(stations.map(s => [s.station_code, s.station_name])); config.stations.forEach(s => known.set(s.station_code, s.station_name));
             options(el("configStation"), [...known].map(([id, name]) => [id, `${id} - ${name}`]), "Select station");
+            const category = el("configCategory"), previousCategory = category.value;
+            options(category, [...new Set(stations.map(s => s.station_category).filter(Boolean))].sort().map(value => [value, value]), "All categories");
+            category.value = previousCategory;
+            const linkedStation = new URLSearchParams(window.location.search).get("station");
+            if (linkedStation && known.has(linkedStation)) {
+                el("configStation").value = linkedStation;
+                category.value = stations.find(s => s.station_code === linkedStation)?.station_category || "";
+            }
             el("configurationForm").hidden = false; el("addParameter").hidden = Boolean(config.catalog_managed); renderParameters(); renderStation();
             const messages = [...(config.catalog_errors || [])];
             if (config.catalog_pending?.length) messages.push(`Schedules required: ${config.catalog_pending.join(", ")}`);
@@ -228,15 +289,47 @@
         track.setAttribute("role", "img"); track.setAttribute("aria-label", `QC shares of available readings: ${labels.textContent}; Available ${available} / ${expected} expected; Missing ${Math.max(0, expected - available)}`);
         wrapper.append(labels, track); return wrapper;
     }
-    function chart(id, groups, chronological = false, labels = new Map()) {
+    function chart(id, groups, sortBy, labels = new Map(), totalLabel = "") {
         const container = el(id); container.replaceChildren();
-        const availability = values => {
+        const score = (values, measure) => {
             const expected = values.reduce((sum, item) => sum + Number(item.daily_expected) + Number(item.hourly_expected), 0);
             const available = values.reduce((sum, item) => sum + Number(item.daily_available) + Number(item.hourly_available), 0);
-            return expected ? available * 100 / expected : 0;
+            if (measure === "available") return expected ? available / expected : null;
+            if (!available) return null;
+            const count = values.reduce((sum, item) => sum + (measure === "none"
+                ? Number(item.qc_none ?? (Number(item.daily_available) + Number(item.hourly_available) - Number(item.qc_failed || 0) - Number(item.qc_passed || 0)))
+                : Number(item[`qc_${measure}`] || 0)), 0);
+            return count / available;
         };
-        [...groups].sort((a, b) => chronological ? a[0].localeCompare(b[0]) : availability(b[1]) - availability(a[1])).forEach(([key, values]) => {
-            const label = labels.get(key) || key;
+        const [metric, direction] = sortBy.split("_");
+        const measures = selectedMeasures();
+        const singleMeasure = measures.size === 1 ? [...measures][0] : null;
+        const baseColors = {available: "#f2c744", passed: "#659b38", none: "#9ca3af", failed: "#dc2626"};
+        const lowerColors = {available: "#bd7042", passed: "#b5a344", none: "#5e7891", failed: "#8d425c"};
+        const blend = (start, end, share) => `#${[1, 3, 5].map(index => {
+            const first = parseInt(start.slice(index, index + 2), 16);
+            const last = parseInt(end.slice(index, index + 2), 16);
+            return Math.round(first + (last - first) * share).toString(16).padStart(2, "0");
+        }).join("")}`;
+        const rankedScores = singleMeasure ? [...new Set([...groups].map(([, values]) => score(values, singleMeasure))
+            .filter(Number.isFinite))].sort((a, b) => b - a) : [];
+        const rankedColors = new Map(rankedScores.map((value, index) => [value,
+            blend(baseColors[singleMeasure], lowerColors[singleMeasure], rankedScores.length > 1 ? index / (rankedScores.length - 1) : 0)]));
+        const ordered = [...groups].sort((a, b) => {
+            if (metric === "time") return (direction === "asc" ? 1 : -1) * a[0].localeCompare(b[0]);
+            if (metric === "name") {
+                const name = key => (labels.get(key) || key).replace(/^[^-]+ - /, "");
+                return (direction === "asc" ? 1 : -1) * name(a[0]).localeCompare(name(b[0]));
+            }
+            const left = score(a[1], metric), right = score(b[1], metric);
+            if (left == null) return right == null ? a[0].localeCompare(b[0]) : 1;
+            if (right == null) return -1;
+            return (direction === "asc" ? 1 : -1) * (left - right) || a[0].localeCompare(b[0]);
+        });
+        const totalKey = "__total__";
+        if (totalLabel && ordered.length) ordered.push([totalKey, ordered.flatMap(([, values]) => values)]);
+        ordered.forEach(([key, values]) => {
+            const label = key === totalKey ? totalLabel : labels.get(key) || key;
             const expected = values.reduce((sum, item) => sum + Number(item.daily_expected) + Number(item.hourly_expected), 0);
             const available = values.reduce((sum, item) => sum + Number(item.daily_available) + Number(item.hourly_available), 0);
             const counts = {qc_none: 0, qc_failed: 0, qc_passed: 0};
@@ -245,22 +338,29 @@
                 counts.qc_none += Number(item.qc_none ?? (Number(item.daily_available) + Number(item.hourly_available) - Number(item.qc_failed || 0) - Number(item.qc_passed || 0)));
             }
             const row = node("div", null, "horizontal-bar-row");
+            if (key === totalKey) row.classList.add("upload-period-total");
             const view = el("percentageView").value;
-            if (view !== "stacked") {
+            if (view !== "stacked" || measures.size !== 4) {
                 row.classList.add("upload-grouped-row");
-                const bars = node("div", null, `upload-percentage-bars percentage-${view}`);
+                const bars = node("div", null, `upload-percentage-bars percentage-${view === "stacked" ? "grouped" : view}`);
+                if (measures.size === 1) bars.classList.add("percentage-single");
                 for (const [status, value, denominator] of [["available", available, expected], ["passed", counts.qc_passed, available], ["none", counts.qc_none, available], ["failed", counts.qc_failed, available]]) {
+                    if (!measures.has(status)) continue;
                     const percentage = denominator ? 100 * value / denominator : null;
                     const name = status[0].toUpperCase() + status.slice(1);
                     const metric = node("div", null, "upload-percentage-row");
                     metric.dataset.status = status;
                     metric.style.setProperty("--percentage", String(Math.max(0, Math.min(100, percentage || 0))));
-                    metric.style.setProperty("--metric-color", {available: "#f2c744", passed: "#659b38", none: "#9ca3af", failed: "#dc2626"}[status]);
+                    const color = singleMeasure && key !== totalKey
+                        ? rankedColors.get(score(values, status)) || baseColors[status]
+                        : baseColors[status];
+                    metric.style.setProperty("--metric-color", color);
                     metric.classList.toggle("percentage-empty", percentage == null);
                     const caption = node("span", name, "upload-percentage-name");
                     const track = node("div", null, "upload-percentage-track");
                     const fill = node("span", null, `upload-percentage-fill qc-${status}`);
                     fill.style.width = `${Math.max(0, Math.min(100, percentage || 0))}%`;
+                    fill.style.backgroundColor = color;
                     fill.dataset.status = status;
                     fill.dataset.count = String(value);
                     const detail = `${name}: ${percent(percentage)}; ${value.toLocaleString()} / ${denominator.toLocaleString()} ${status === "available" ? "expected" : "available"} readings`;
@@ -269,11 +369,6 @@
                     track.append(fill);
                     metric.append(caption, track, node("strong", percent(percentage), "upload-percentage-value"));
                     bars.append(metric);
-                }
-                if (["grouped", "dots", "columns"].includes(view)) {
-                    const axis = node("div", null, "upload-percentage-axis");
-                    for (const tick of [0, 25, 50, 75, 100]) axis.append(node("span", `${tick}%`));
-                    bars.append(axis);
                 }
                 row.append(node("span", label, "upload-station-caption"), bars);
             } else {
@@ -285,6 +380,9 @@
     }
     function renderCharts() {
         const stationGroups = new Map(), stationLabels = new Map(), periodGroups = new Map(), mode = el("chartPeriod").value;
+        const measures = selectedMeasures();
+        el("availablePercentageBasis").hidden = !measures.has("available");
+        el("qcPercentageBasis").hidden = !["passed", "none", "failed"].some(status => measures.has(status));
         items.forEach(item => {
             if (item.overall_percent == null || !Number.isFinite(Number(item.overall_percent))) return;
             const station = String(item.station_code);
@@ -294,7 +392,12 @@
             const [year, month] = item.report_month.split("-").map(Number), fiscal = month >= 7 ? year : year - 1;
             const period = mode === "month" ? item.report_month : `FY ${fiscal}/${fiscal + 1}${mode === "quarter" ? ` Q${Math.floor(((month + 5) % 12) / 3) + 1}` : ""}`;
             if (!periodGroups.has(period)) periodGroups.set(period, []); periodGroups.get(period).push(item);
-        }); chart("uploadStationChart", stationGroups, false, stationLabels); chart("uploadPeriodChart", periodGroups, true);
+        }); chart("uploadStationChart", stationGroups, el("stationSort").value, stationLabels);
+        const months = [...new Set([...periodGroups.values()].flatMap(values => values.map(item => item.report_month)))].sort();
+        const from = appliedFilters.get("month_from") || months[0];
+        const to = appliedFilters.get("month_to") || months.at(-1);
+        const totalLabel = from && to ? `Total: ${from}${from === to ? "" : ` to ${to}`}` : "";
+        chart("uploadPeriodChart", periodGroups, el("periodSort").value, new Map(), totalLabel);
     }
     function saveBlob(blob, filename) {
         const url = URL.createObjectURL(blob), link = node("a"); link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -315,7 +418,7 @@
         const names = selected.map(id => [...el("uploadElementFilter").options].find(option => option.value === id)?.textContent || id);
         const scope = names.length ? names.join("; ") : "All elements";
         el("resultScoreScope").textContent = scope;
-        el("uploadAverageLabel").textContent = names.length ? "Selected element score" : "Average score";
+        el("uploadAverageLabel").textContent = names.length ? "Selected element availability (% of expected)" : "Availability (% of expected)";
         el("uploadOverallHeading").textContent = names.length ? "Selected elements / QC (%)" : "Available / QC (%)";
         const knownElements = new Set([...el("uploadElementFilter").options].map(option => option.value));
         (data.element_summary || []).forEach(element => {
@@ -386,40 +489,71 @@
         el("resultFilters").onsubmit = event => { event.preventDefault(); loadResults(); };
         ["uploadStationFilter", "uploadDistrictFilter", "uploadCategoryFilter", "uploadStatusFilter", "uploadElementFilter", "uploadFrom", "uploadTo"].forEach(id => {
             el(id).addEventListener("change", () => {
+                if (filtersReady && filterOrder.includes(id)) cascadeFilters(id);
+                if (filtersReady) workspace.saveState(captureFilters());
                 clearTimeout(filterTimer);
                 ++resultRequest;
                 filterTimer = setTimeout(loadResults, 250);
             });
         });
-        el("resetFilters").onclick = () => { ["uploadStationFilter", "uploadDistrictFilter", "uploadCategoryFilter", "uploadStatusFilter", "uploadElementFilter", "uploadFrom", "uploadTo"].forEach(id => el(id).value = ""); loadResults(); };
+        el("resetFilters").onclick = () => { ["uploadStationFilter", "uploadDistrictFilter", "uploadCategoryFilter", "uploadStatusFilter", "uploadElementFilter", "uploadFrom", "uploadTo"].forEach(id => el(id).value = ""); if (filtersReady) cascadeFilters(); workspace.clearState(); loadResults(); };
+        workspace.mountViews(el("resultFilters"), captureFilters, saved => { restoreFilters(saved); workspace.saveState(captureFilters()); loadResults(); });
         el("chartPeriod").onchange = renderCharts;
+        el("stationSort").onchange = renderCharts;
+        el("periodSort").onchange = renderCharts;
         el("percentageView").onchange = renderCharts;
+        el("percentageMeasure").onchange = renderCharts;
         el("csvTemplate").onclick = () => saveBlob(new Blob(["station_id,element_id,element_name,date_time,value,qc_status\r\n"], {type: "text/csv;charset=utf-8"}), "observation-template.csv");
+        const clearPreview = () => { previewedFile = null; el("uploadPreview").hidden = true; el("confirmUpload").disabled = true; };
+        el("observationFile").addEventListener("change", clearPreview);
+        el("cancelUpload").onclick = () => { clearPreview(); el("observationFile").value = ""; el("observationFile").focus(); };
         el("observationUpload").onsubmit = async event => {
             event.preventDefault(); if (uploading) return;
             const file = el("observationFile").files[0]; el("uploadWarnings").replaceChildren();
             const csvFile = file && /\.csv$/i.test(file.name);
             const limit = csvFile ? 2 * 1024 ** 3 : 20 * 1024 ** 2;
             if (!file || !/\.(csv|xlsx|xlsm)$/i.test(file.name) || !file.size || file.size > limit) { setMessage(el("uploadMessage"), "Choose a non-empty CSV, XLSX, or XLSM file. Maximum: 2 GB for CSV; 20 MB for Excel.", "error"); return; }
-            uploading = true; el("analyzeFile").disabled = true; el("observationFile").disabled = true; setMessage(el("uploadMessage"), "Uploading and calculating observation completeness...");
+            clearPreview(); uploading = true; el("analyzeFile").disabled = true; el("observationFile").disabled = true; setMessage(el("uploadMessage"), "Checking the file before upload...");
             try {
                 const backend = await checked(await apiFetch("/performance-upload/config"), "Unable to verify catalog configuration.");
                 const capabilities = await backend.json(); requireCatalogBackend(capabilities);
                 if (capabilities.observation_qc_schema_version !== 1) throw new Error("Restart the backend and refresh with Ctrl+F5 to enable qc_status processing. This older backend would ignore QC labels.");
                 if (csvFile && file.size > 20 * 1024 ** 2 && !(capabilities.observation_upload_max_bytes >= file.size)) throw new Error("Restart the backend and refresh with Ctrl+F5 to enable CSV uploads up to 2 GB.");
+                const response = await checked(await apiFetch(`/performance-upload/preview?${new URLSearchParams({filename: file.name})}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file}), "Unable to preview observations. Check dates use DD/MM/YYYY HH:MM or real Excel dates.");
+                const preview = await response.json();
+                el("uploadPreviewSummary").textContent = `${preview.row_count} dated rows across ${(preview.periods || []).join(", ")}; ${preview.invalid_rows} invalid rows; ${preview.duplicate_rows} hourly duplicates.`;
+                for (const [id, rows, name, code] of [["uploadPreviewStations", preview.stations, "station_name", "station_code"], ["uploadPreviewElements", preview.elements, "element_name", "element_id"]]) {
+                    const list = el(id); list.replaceChildren();
+                    (rows || []).forEach(row => { const item = node("li", `${row[code]} - ${row[name] || "Not recognized"}`); item.classList.toggle("unrecognized", !row.recognized); list.append(item); });
+                }
+                el("uploadPreviewWarnings").replaceChildren(...(preview.warnings || []).map(warning => node("li", noticeText(warning))));
+                el("uploadPreview").hidden = false; previewedFile = file; el("confirmUpload").disabled = false;
+                setMessage(el("uploadMessage"), "Review the warnings, then confirm the upload. Valid recognized observations will be assessed; duplicate and unrecognized records are documented and handled by the upload rules.");
+            } catch (error) {
+                const interrupted = error.name === "AbortError" || (error instanceof TypeError && /fetch|network|load failed/i.test(error.message));
+                setMessage(el("uploadMessage"), interrupted ? "The preview connection was interrupted. Keep this page open and retry." : error.message, "error");
+            }
+            finally { uploading = false; el("analyzeFile").disabled = false; el("observationFile").disabled = false; }
+        };
+        el("confirmUpload").onclick = async () => {
+            const file = el("observationFile").files[0]; if (uploading || !previewedFile || file !== previewedFile) return;
+            uploading = true; el("confirmUpload").disabled = true; el("analyzeFile").disabled = true; el("observationFile").disabled = true;
+            setMessage(el("uploadMessage"), "Uploading and calculating observation completeness...");
+            try {
                 const response = await checked(await apiFetch(`/performance-upload/analyze?${new URLSearchParams({filename: file.name})}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file}), "Unable to process observations. Check dates use DD/MM/YYYY HH:MM or real Excel dates.");
                 const result = await response.json();
                 setMessage(el("uploadMessage"), `Run ${result.run_id}: ${result.results_count} station-month results. ${result.invalid_rows} invalid rows; ${result.duplicate_rows} duplicates. Months: ${(result.periods || []).join(", ") || "none"}.`, "success");
                 (result.warnings || []).forEach(warning => el("uploadWarnings").append(node("li", noticeText(warning))));
-                el("observationFile").value = ""; el("observationFile").dispatchEvent(new Event("change", {bubbles: true}));
+                el("observationFile").value = ""; clearPreview();
                 await loadResults();
             } catch (error) {
                 const interrupted = error.name === "AbortError" || (error instanceof TypeError && /fetch|network|load failed/i.test(error.message));
                 setMessage(el("uploadMessage"), interrupted ? "The upload connection was interrupted. Check Upload history before retrying. Keep this page open and use a stable connection." : error.message, "error");
             }
-            finally { uploading = false; el("analyzeFile").disabled = false; el("observationFile").disabled = false; }
+            finally { uploading = false; el("analyzeFile").disabled = false; el("observationFile").disabled = false; if (previewedFile) el("confirmUpload").disabled = false; }
         };
         el("reloadConfig").onclick = loadConfig; el("configStation").onchange = renderStation;
+        el("configCategory").onchange = renderParameters;
         el("addParameter").onclick = () => {
             let id = "new_element", suffix = 1; while (config.parameters.some(p => p.element_id === id)) id = `new_element_${suffix++}`;
             config.parameters.push({element_id: id, name: "New parameter", cadence: "daily", hours: [], enabled: true, station_codes: [], zero_parent: null}); markDirty(); renderParameters(); renderStation();
@@ -442,15 +576,15 @@
         window.addEventListener("focus", () => { if (user.department === "Admin" && config && !dirty && !saving) loadConfig(); });
         try {
             const response = await checked(await apiFetch("/stations"), "Unable to load station filters."); stations = await response.json();
-            options(el("uploadStationFilter"), stations.map(s => [s.station_code, `${s.station_code} - ${s.station_name}`]), "All stations");
-            options(el("uploadDistrictFilter"), [...new Set(stations.map(s => s.district).filter(Boolean))].sort().map(d => [d, d]), "All districts");
             const filtersResponse = await checked(await apiFetch("/performance-upload/filter-options"), "Unable to load category and element filters. Restart the backend, then refresh this page.");
             const filters = await filtersResponse.json();
             if (filters.report_filter_schema_version !== 1) throw new Error("Restart the backend and refresh this page to enable category, status and element filters.");
+            if (!(filters.elements || []).every(element => Array.isArray(element.station_codes)))
+                throw new Error("Restart the backend and refresh this page to enable category-aware element filters.");
+            filterElements = filters.elements;
             filtersReady = true;
-            options(el("uploadCategoryFilter"), (filters.station_categories || []).map(value => [value, value]), "All categories");
-            options(el("uploadStatusFilter"), (filters.station_statuses || []).map(value => [value, value]), "All statuses");
-            options(el("uploadElementFilter"), (filters.elements || []).map(value => [value.element_id, `${value.element_id} - ${value.element_name}`]), "All elements");
+            cascadeFilters();
+            restoreFilters(workspace.state());
         } catch (error) { setMessage(el("uploadMessage"), error.message, "error"); }
         await loadResults(); if (user.department === "Admin") await loadConfig();
     });

@@ -15,6 +15,7 @@ class InstrumentCsvImportTests(unittest.TestCase):
         self.assertEqual(by_name["Hygrograph"].parameters_taken, "Humidity_Hygro|Relative humidity")
         self.assertEqual(by_name["Soil thermometer at 100 Cm"].element_ids, ["180"])
         self.assertEqual(by_name["Thermohygrography"].parameters_taken, "Air temperature|Relative humidity")
+        self.assertEqual(by_name["Thermohygrography"].station_categories, ["Principal Station"])
         self.assertEqual(by_name["Human Observation"].element_ids[5], "190")
 
     def test_extra_empty_pipe_and_category_alias_are_normalized(self):

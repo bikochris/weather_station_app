@@ -17,14 +17,53 @@ import backend.main as main_module
 
 
 class DeletedItemsTests(unittest.TestCase):
+    def test_volunteer_bundle_with_another_uploader_cannot_be_deleted(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value
+        cursor.fetchall.side_effect = [
+            [{"report_month": "2026-09-01", "file_kind": "monthly_qc", "uploaded_by_username": "alice"}],
+            [],
+        ]
+        with self.assertRaises(HTTPException) as error:
+            archive_deleted_item(connection, "volunteer_data", "2026-09", {"username": "bob"})
+        self.assertEqual(error.exception.status_code, 403)
+
+    def test_only_creator_can_delete_owned_record(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value
+        cursor.fetchall.return_value = [{"station_id": 7, "station_name": "Test", "created_by_user_id": 1}]
+        with self.assertRaises(HTTPException) as error:
+            archive_deleted_item(connection, "stations", 7, {"user_id": 2, "username": "other"})
+        self.assertEqual(error.exception.status_code, 403)
+
+    def test_other_contributor_blocks_creator_delete(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value
+        cursor.fetchall.return_value = [{"station_id": 7, "station_name": "Test", "created_by_user_id": 1}]
+        cursor.fetchone.return_value = (1,)
+        with self.assertRaises(HTTPException) as error:
+            archive_deleted_item(connection, "stations", 7, {"user_id": 1, "username": "creator"})
+        self.assertEqual(error.exception.status_code, 409)
+
+    def test_creator_can_delete_when_no_other_contributor(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value
+        cursor.fetchall.return_value = [{"station_id": 7, "station_name": "Test", "created_by_user_id": 1}]
+        cursor.fetchone.return_value = None
+        archive_deleted_item(connection, "stations", 7, {"user_id": 1, "username": "creator"})
+        self.assertIn("INSERT INTO deleted_items", cursor.execute.call_args.args[0])
+
     def test_archive_captures_parent_and_related_rows(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value
         cursor.fetchall.side_effect = [
-            [{"maintenance_id": 7, "station_id": 4, "issue": "Battery"}],
+            [{"maintenance_id": 7, "station_id": 4, "issue": "Battery", "recorded_by_username": "admin"}],
             [{"maintenance_id": 7, "instrument_id": 2, "issue": "Low voltage"}],
+            [],
+            [],
+            [],
         ]
-        cursor.fetchone.return_value = {"district": "Gasabo"}
+        cursor.fetchone.side_effect = [None, {"district": "Gasabo"}]
         archive_deleted_item(connection, "maintenance", 7, {"username": "admin"})
         statement, values = cursor.execute.call_args.args
         self.assertIn("INSERT INTO deleted_items", statement)
@@ -38,10 +77,11 @@ class DeletedItemsTests(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value
         cursor.fetchall.side_effect = [
-            [{"report_id": 8, "original_filename": "visit.pdf"}],
+            [{"report_id": 8, "original_filename": "visit.pdf", "uploaded_by_username": "admin"}],
             [{"report_id": 8, "station_id": 3}, {"report_id": 8, "station_id": 4}],
             [{"district": "Gasabo"}, {"district": "Rulindo"}],
         ]
+        cursor.fetchone.return_value = None
         archive_deleted_item(connection, "maintenance_reports", 8, {"username": "admin"})
         self.assertEqual(cursor.execute.call_args.args[1][3], "Gasabo,Rulindo")
 

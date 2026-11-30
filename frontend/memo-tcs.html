@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Travel Clearances | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261022weatherremoved">
+    <link rel="stylesheet" href="css/memo-tcs.css?v=20261025finalnight">
+</head>
+<body class="missions-page">
+    <header class="app-header"><div class="header-inner"><div><p class="eyebrow">Operations</p><h1>Weather Stations Management System</h1></div><nav aria-label="Primary navigation"><a href="index.html">Home</a><a class="active" aria-current="page" href="memo-tcs.html">Travel clearances</a></nav><div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div></div></header>
+    <main class="missions-main">
+        <div class="missions-title"><p class="eyebrow">Domestic missions</p><h2>Travel clearances</h2></div>
+        <div class="missions-tabs" role="tablist" aria-label="Travel clearance workspace">
+            <button type="button" role="tab" id="missionPlanTab" aria-selected="true" aria-controls="missionPlan" data-mission-tab="missionPlan">Prepare TCs</button>
+            <button type="button" role="tab" id="missionStaffTab" aria-selected="false" aria-controls="missionStaff" data-mission-tab="missionStaff">Staff</button>
+            <button type="button" role="tab" id="missionFaresTab" aria-selected="false" aria-controls="missionFares" data-mission-tab="missionFares">Transport fares</button>
+            <button type="button" role="tab" id="missionAllowancesTab" aria-selected="false" aria-controls="missionAllowances" data-mission-tab="missionAllowances">Mission allowances</button>
+            <button type="button" role="tab" id="missionCarsTab" aria-selected="false" aria-controls="missionCars" data-mission-tab="missionCars">Car types &amp; rent</button>
+            <button type="button" role="tab" id="missionCateringTab" aria-selected="false" aria-controls="missionCatering" data-mission-tab="missionCatering">Outside catering</button>
+            <button type="button" role="tab" id="missionSavedTab" aria-selected="false" aria-controls="missionSaved" data-mission-tab="missionSaved">Saved TCs</button>
+            <button type="button" role="tab" id="missionHistoryTab" aria-selected="false" aria-controls="missionHistory" data-mission-tab="missionHistory">Change history</button>
+        </div>
+        <p id="missionMessage" class="missions-message" role="status" aria-live="polite"></p>
+
+        <section id="missionPlan" role="tabpanel" aria-labelledby="missionPlanTab">
+            <div class="missions-section-heading"><h3 id="missionFormHeading">New travel clearances</h3><button id="missionNew" type="button" class="secondary-button">New</button></div>
+            <form id="missionForm">
+                <div class="missions-fields">
+                    <label>Mission title <input name="subject" maxlength="250" required></label>
+                    <label>Departure date <input name="departure_date" type="date" required></label>
+                    <label>Return date <input name="return_date" type="date" required></label>
+                    <label>Default departure place <input name="departure_place" maxlength="150"></label>
+                    <label>Place of mission <input name="destination_name" maxlength="150" required></label>
+                    <label class="missions-wide">Purpose of the mission <textarea name="purpose" rows="2" maxlength="2000"></textarea></label>
+                    <label class="missions-wide">Expected results <textarea name="expected_results" rows="2" maxlength="2000"></textarea></label>
+                    <label>Authority proposing mission <input name="authority" maxlength="120" value="Director General / METEO RWANDA"></label>
+                </div>
+                <input type="hidden" name="destination_district" id="missionDistrict">
+                <div class="missions-section-heading"><h3>Teams and overnight stays</h3><button id="missionAddTeam" type="button" class="secondary-button">Add team</button></div>
+                <div id="missionTeamEditors" class="missions-overnight-editors"></div>
+                <div class="missions-section-heading"><h3>Staff on this mission</h3><span id="missionDuration">Select dates</span></div>
+                <div class="missions-add-staff"><label>Staff member <select id="missionPickStaff"><option value="">Choose staff</option></select></label><label>Team <select id="missionPickTeam"></select></label><button id="missionAddStaff" type="button">Add staff</button><span id="missionSelectionCount">0 selected</span></div>
+                <div class="missions-table-wrap"><table class="missions-participants"><thead><tr><th scope="col">Staff</th><th scope="col">Function / level</th><th scope="col">Team</th><th scope="col">Departure place</th><th scope="col">Distance km</th><th scope="col">Road / one-way fare</th><th scope="col">Trips</th><th scope="col">Extra final night (+1 day)</th><th scope="col">Overnight</th><th scope="col"></th></tr></thead><tbody id="missionParticipantRows"><tr><td colspan="10" class="missions-empty">No staff selected.</td></tr></tbody></table></div>
+                <div class="missions-actions"><button id="missionPreview" type="button">Calculate allowances</button><button id="missionSave" type="submit" class="secondary-button">Save draft</button></div>
+            </form>
+            <section class="missions-results" aria-labelledby="missionBudgetHeading">
+                <div class="missions-section-heading"><h3 id="missionBudgetHeading">Allowance table</h3><span id="missionRateSource"></span></div>
+                <div class="missions-table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Function</th><th scope="col">Location</th><th scope="col">Transport allowance</th><th scope="col">Daily allowance</th><th scope="col">Overnight allowance</th><th scope="col">Total RWF</th></tr></thead><tbody id="missionBudgetRows"><tr><td colspan="7" class="missions-empty">No calculations yet.</td></tr></tbody><tfoot><tr><th colspan="6" scope="row">Staff allowances and transport</th><th id="missionStaffTotal">--</th></tr><tr><th colspan="6" scope="row">Car rental</th><th id="missionCarBudget">--</th></tr><tr><th colspan="6" scope="row">Outside catering</th><th id="missionCateringBudget">--</th></tr><tr><th colspan="6" scope="row">Grand total</th><th id="missionGrandTotal">--</th></tr></tfoot></table></div>
+                <p id="missionBudgetNote" class="missions-hint"></p>
+                <div id="missionScheduleWarnings" class="missions-schedule-alert" role="status" aria-live="polite" hidden></div>
+                <div class="missions-section-heading"><h3>Review before download</h3><button id="missionReviewButton" type="button" class="secondary-button">Review mission</button></div>
+                <p class="missions-hint">Check the results below before downloading. If you use a download button first, the review opens and you confirm by clicking the button again.</p>
+                <div id="missionReviewPanel" class="missions-review" role="status" aria-live="polite" hidden></div>
+                <div class="missions-actions"><label>Travel clearance for <select id="missionTcStaff"><option value="">Choose staff</option></select></label><button id="missionTcDownload" type="button">Download TC</button></div>
+                <div class="missions-actions"><label>Download TCs for <select id="missionTcBatchScope"><option value="">All staff</option></select></label><button id="missionTcCombinedDownload" type="button">Download one Word document</button><button id="missionTcBatchDownload" type="button" class="secondary-button">Download separate TCs (ZIP)</button></div>
+                <div class="missions-actions"><button id="missionPackageDownload" type="button">Download full mission package</button><span class="missions-hint">Memo, all staff TCs and budget summary in one ZIP.</span></div>
+                <div class="missions-section-heading"><h3>Rent car</h3></div>
+                <div class="missions-fields missions-car-selection"><label>Car type <select id="missionCarType"><option value="">No rental car</option></select></label><label>Number of cars <input id="missionCarCount" type="number" min="1" max="100" value="1"></label><label>Rental days <input id="missionCarDays" type="number" min="0" max="90" value="0"></label><label>Daily rent per car (RWF) <input id="missionCarDaily" type="number" readonly></label><div class="missions-car-total"><span>Estimated car rental</span><strong id="missionCarTotal">0 RWF</strong></div></div>
+                <div class="missions-actions"><button id="missionCarRecalculate" type="button" class="secondary-button">Update mission budget</button></div>
+                <p class="missions-hint">Car rental is added to the mission budget and memo. Each staff member’s TC keeps their own allowances.</p>
+                <div class="missions-section-heading"><h3>Outside catering</h3><div class="missions-row-actions"><button id="missionCateringUseCurrent" type="button" class="secondary-button">Use current prices</button><a href="#missionCatering" id="missionCateringRatesLink">Set meal prices</a></div></div>
+                <p class="missions-hint">Enter the people and serving days for each meal. Prices come from the Outside catering tab.</p>
+                <div class="missions-catering-grid">
+                    <div class="missions-catering-card"><h4>Breakfast</h4><div class="missions-fields"><label>Price per person (RWF) <input id="missionBreakfastRate" type="number" readonly></label><label>People <input id="missionBreakfastPeople" type="number" min="0" max="10000" value="0"></label><label>Serving days <input id="missionBreakfastDays" type="number" min="0" max="90" value="1"></label></div><strong id="missionBreakfastTotal">0 RWF</strong></div>
+                    <div class="missions-catering-card"><h4>Lunch</h4><div class="missions-fields"><label>Price per person (RWF) <input id="missionLunchRate" type="number" readonly></label><label>People <input id="missionLunchPeople" type="number" min="0" max="10000" value="0"></label><label>Serving days <input id="missionLunchDays" type="number" min="0" max="90" value="1"></label></div><strong id="missionLunchTotal">0 RWF</strong></div>
+                </div>
+                <div class="missions-actions"><strong>Estimated catering: <span id="missionCateringTotal">0 RWF</span></strong><button id="missionCateringRecalculate" type="button" class="secondary-button">Update mission budget</button></div>
+            </section>
+        </section>
+
+        <section id="missionStaff" role="tabpanel" aria-labelledby="missionStaffTab" hidden>
+            <div class="missions-section-heading"><h3>Staff details</h3></div>
+            <div id="missionStaffTools" class="missions-staff-tools">
+                <button id="missionStaffExport" type="button" class="secondary-button">Download staff CSV</button>
+                <button id="missionStaffTemplate" type="button" class="secondary-button">Download blank template</button>
+                <label for="missionStaffFile">Upload staff CSV</label>
+                <input id="missionStaffFile" type="file" accept=".csv,text/csv" aria-label="Choose staff CSV file">
+                <button id="missionStaffImport" type="button">Upload CSV</button>
+            </div>
+            <p id="missionStaffHelp" class="missions-hint">To update a person, keep their staff_id in the downloaded CSV. Leave staff_id blank to add a new person. Uploading changes only the rows in the file.</p>
+            <form id="missionStaffForm" class="missions-fields missions-staff-form"><input id="missionStaffId" type="hidden"><label>Name <input id="missionStaffName" required maxlength="120"></label><label>National ID <input id="missionStaffNationalId" maxlength="60"></label><label>Function / position <input id="missionStaffPosition" required maxlength="120"></label><label>Bank account and bank <input id="missionStaffBank" maxlength="120"></label><label>Job level <select id="missionStaffLevel"></select></label><label>Workplace / location <input id="missionStaffWorkplace" maxlength="120"></label><div class="missions-actions"><button type="submit">Save staff</button><button type="button" id="missionStaffClear" class="secondary-button">Clear</button></div></form>
+            <div class="missions-table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">National ID</th><th scope="col">Function</th><th scope="col">Bank account</th><th scope="col">Level</th><th scope="col">Location</th><th scope="col">Actions</th></tr></thead><tbody id="missionStaffRows"></tbody></table></div>
+        </section>
+
+        <section id="missionFares" role="tabpanel" aria-labelledby="missionFaresTab" hidden>
+            <div class="missions-section-heading"><h3>Transport routes and fares</h3></div>
+            <div id="missionRouteTools" class="missions-staff-tools"><button id="missionRouteExport" type="button" class="secondary-button">Download routes CSV</button><button id="missionRouteTemplate" type="button" class="secondary-button">Download blank template</button><label for="missionRouteFile">Upload routes CSV</label><input id="missionRouteFile" type="file" accept=".csv,text/csv" aria-label="Choose routes CSV file"><button id="missionRouteImport" type="button">Upload CSV</button></div>
+            <p class="missions-hint">One price per road, shared by everyone. Keep route_id to update a road in CSV; leave it blank to add a new road.</p>
+            <form id="missionFareForm" class="missions-fields missions-fare-form"><input id="missionRouteId" type="hidden"><label>From <input id="missionRouteOrigin" required maxlength="120" placeholder="Ngoma"></label><label>To <input id="missionRouteDestination" required maxlength="120" placeholder="Kigali"></label><label>One-way fare (RWF) <input id="missionFareAmount" type="number" min="0" max="1000000" required></label><button type="submit">Save route</button><button id="missionRouteClear" type="button" class="secondary-button">Clear</button></form>
+            <div class="missions-table-wrap"><table><thead><tr><th scope="col">Road</th><th scope="col">One-way fare</th><th scope="col">Actions</th></tr></thead><tbody id="missionFareRows"></tbody></table></div>
+        </section>
+
+        <section id="missionAllowances" role="tabpanel" aria-labelledby="missionAllowancesTab" hidden>
+            <div class="missions-section-heading"><h3>Domestic mission allowance rates</h3></div>
+            <p class="missions-hint">From Ministerial Instructions No. 02 of 02/12/2025, Article 3 and Annex I. Daily rates apply per eligible day; overnight rates apply per night in the district zone. D/E and F/G/1.IV accommodation is paid against approved invoices.</p>
+            <p id="missionAllowanceStatus" class="missions-hint missions-missing" role="status" hidden></p>
+            <details class="missions-zone-details"><summary>Districts in each zone</summary><div id="missionAllowanceDistricts"></div></details>
+            <div id="missionAllowanceTools" class="missions-staff-tools"><button id="missionAllowanceExport" type="button" class="secondary-button">Download rates CSV</button><label for="missionAllowanceFile">Upload rates CSV</label><input id="missionAllowanceFile" type="file" accept=".csv,text/csv" aria-label="Choose allowance rates CSV"><button id="missionAllowanceImport" type="button">Upload CSV</button></div>
+            <form id="missionAllowanceForm" class="missions-fields missions-allowance-form"><label>Job level <select id="missionAllowanceLevel" required></select></label><label>Daily rate (RWF) <input id="missionAllowanceDaily" type="number" min="0" max="1000000" required></label><label>Zone 1 overnight (RWF) <input id="missionAllowanceZone1" type="number" min="0" max="1000000"></label><label>Zone 2 overnight (RWF) <input id="missionAllowanceZone2" type="number" min="0" max="1000000"></label><label>Zone 3 overnight (RWF) <input id="missionAllowanceZone3" type="number" min="0" max="1000000"></label><div class="missions-actions"><button type="submit">Update rate</button></div></form>
+            <div class="missions-table-wrap"><table><thead><tr><th scope="col">Job level</th><th scope="col">Daily</th><th scope="col">Zone 1 overnight</th><th scope="col">Zone 2 overnight</th><th scope="col">Zone 3 overnight</th><th scope="col">Action</th></tr></thead><tbody id="missionAllowanceRows"></tbody></table></div>
+        </section>
+
+        <section id="missionCars" role="tabpanel" aria-labelledby="missionCarsTab" hidden>
+            <div class="missions-section-heading"><h3>Car types and daily rent</h3></div>
+            <p class="missions-hint">Set a daily rent for each car type. A saved mission keeps the rent used when that mission was prepared.</p>
+            <form id="missionCarRateForm" class="missions-fields missions-car-rate-form"><input id="missionCarRateId" type="hidden"><label>Car type <input id="missionCarRateType" required maxlength="80" placeholder="Minibus"></label><label>Daily rent (RWF) <input id="missionCarRateAmount" type="number" min="1" max="10000000" required></label><div class="missions-actions"><button type="submit">Save car type</button><button id="missionCarRateClear" type="button" class="secondary-button">Clear</button></div></form>
+            <div class="missions-table-wrap"><table><thead><tr><th scope="col">Car type</th><th scope="col">Daily rent</th><th scope="col">Actions</th></tr></thead><tbody id="missionCarRateRows"></tbody></table></div>
+        </section>
+
+        <section id="missionCatering" role="tabpanel" aria-labelledby="missionCateringTab" hidden>
+            <div class="missions-section-heading"><h3>Outside catering prices</h3></div>
+            <p class="missions-hint">Set prices per person for one breakfast and one lunch. Saved missions keep the prices used when they were prepared.</p>
+            <form id="missionCateringRateForm" class="missions-fields missions-catering-rate-form"><label>Breakfast per person (RWF) <input id="missionBreakfastPrice" type="number" min="0" max="1000000" required></label><label>Lunch per person (RWF) <input id="missionLunchPrice" type="number" min="0" max="1000000" required></label><button type="submit">Save prices</button></form>
+            <div class="missions-table-wrap"><table><thead><tr><th scope="col">Meal</th><th scope="col">Price per person</th></tr></thead><tbody id="missionCateringRateRows"></tbody></table></div>
+        </section>
+
+        <section id="missionSaved" role="tabpanel" aria-labelledby="missionSavedTab" hidden><div class="missions-section-heading"><h3>Saved TC drafts</h3><button id="missionRefresh" type="button" class="secondary-button">Refresh</button></div><p class="missions-hint">Open a mission to review its budget, staff, catering and travel clearances, then edit and save it if needed.</p><div class="missions-table-wrap"><table><thead><tr><th scope="col">Mission title and date range</th><th scope="col">Districts</th><th scope="col">Total budget</th><th scope="col">Prepared by</th><th scope="col">Updated</th><th scope="col">Action</th></tr></thead><tbody id="missionSavedRows"></tbody></table></div></section>
+        <section id="missionHistory" role="tabpanel" aria-labelledby="missionHistoryTab" hidden><div class="missions-section-heading"><h3>Change history</h3><button id="missionHistoryRefresh" type="button" class="secondary-button">Refresh</button></div><p class="missions-hint">Shows who changed a mission or a rate, when, and which values changed. History starts with changes made after this feature was added.</p><div class="missions-actions"><label>Show changes for <select id="missionHistoryScope"><option value="all">All changes</option><option value="rates">Rates and fares</option></select></label></div><div id="missionHistoryRows" class="missions-history-list" aria-live="polite"></div></section>
+    </main>
+    <script src="js/config.js"></script><script src="js/api.js?v=20261024tc"></script><script src="js/memo-tcs.js?v=20261025finalnight"></script>
+</body>
+</html>

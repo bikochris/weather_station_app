@@ -76,7 +76,6 @@ def install_upload_routes(app):
         finally:
             if "cursor" in locals(): cursor.close()
             connection.close()
-
     @app.get("/performance-upload/filter-options")
     def filter_options(user=Depends(core.require_password_change_complete)):
         connection = core.get_connection()
@@ -86,7 +85,10 @@ def install_upload_routes(app):
             inventory = load_inventory(cursor, allowed)
             return dict(report_filter_schema_version=1,station_categories=sorted({row["station_category"] for row in allowed.values() if row.get("station_category")}),
                 station_statuses=STATION_STATUSES,
-                elements=[dict(element_id=code,element_name=name) for code,name in inventory["element_names"].items()])
+                elements=[dict(element_id=code,element_name=name,
+                    station_codes=inventory["eligible_stations"].get(code, []),
+                    station_categories=inventory["element_station_categories"].get(code, []))
+                    for code,name in inventory["element_names"].items()])
         finally:
             if "cursor" in locals(): cursor.close()
             connection.close()
@@ -213,6 +215,57 @@ def install_upload_routes(app):
             if path is not None and not metadata.get("committed"): path.unlink(missing_ok=True)
             raise
         finally:
+            UPLOAD_SLOT.release()
+
+    def preview_source(path, filename, user):
+        try:
+            parsed = parse_source(path, filename)
+        except (ValueError, TypeError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            connection = core.get_connection()
+            try:
+                cursor = connection.cursor(dictionary=True)
+                allowed = permitted_stations(cursor, user)
+                inventory = load_inventory(cursor, allowed)
+                stations = [dict(station_code=code, station_name=allowed.get(code, {}).get("station_name"),
+                    station_category=allowed.get(code, {}).get("station_category"), recognized=code in allowed)
+                    for code in sorted(parsed["station_codes"])]
+                elements = [dict(element_id=code, element_name=inventory["element_names"].get(code),
+                    recognized=code in inventory["element_names"])
+                    for code in sorted(parsed["element_codes"])]
+                warnings = []
+                if parsed["invalid_rows"]: warnings.append(f'{parsed["invalid_rows"]} rows have invalid station, element or date fields.')
+                if parsed["duplicate_rows"]: warnings.append(f'{parsed["duplicate_rows"]} hourly duplicate readings will be resolved by the upload rules.')
+                if any(not row["recognized"] for row in stations): warnings.append("Some station codes are not registered or not available to your account.")
+                if any(not row["recognized"] for row in elements): warnings.append("Some element IDs are not in the instrument catalog.")
+                warnings.extend(inventory["catalog_errors"])
+                return dict(filename=filename, row_count=parsed["row_count"], invalid_rows=parsed["invalid_rows"],
+                    duplicate_rows=parsed["duplicate_rows"], periods=parsed["periods"], stations=stations,
+                    elements=elements, warnings=warnings,
+                    # A valid source can be stored and assessed even when its
+                    # preview identifies duplicate, invalid, or unrecognised
+                    # records. Those records remain visible in the source and
+                    # the calculation reports exactly which ones were ignored.
+                    # Only an unreadable or malformed file is rejected above.
+                    can_confirm=True)
+            finally:
+                if "cursor" in locals(): cursor.close()
+                connection.close()
+        finally:
+            if parsed.get("close"): parsed["close"]()
+
+    @app.post("/performance-upload/preview")
+    async def preview_observations(request: Request, filename: str = Query(min_length=1, max_length=255), user=Depends(core.require_password_change_complete)):
+        clean, _group, _mime = core.document_file_details(filename)
+        if not UPLOAD_SLOT.acquire(blocking=False):
+            raise HTTPException(status_code=429, detail="Another observation file is being processed. Try again shortly.")
+        path = None
+        try:
+            path, _metadata = await receive_observation_file(request, clean)
+            return await run_in_threadpool(preview_source, path, clean, user)
+        finally:
+            if path is not None: path.unlink(missing_ok=True)
             UPLOAD_SLOT.release()
 
     @app.get("/performance-upload/results")

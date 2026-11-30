@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Home | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Home | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261022weatherremoved">
 </head>
 <body>
     <header class="app-header">
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a class="active" href="index.html">Home</a>
@@ -20,11 +20,15 @@
                 <a href="maintenance.html">Maintenance</a>
                 <a href="pre-maintenance-reports.html">Pre-maintenance reports</a><a href="station-inspections.html">Inspections</a><a href="discussions.html">Discussions</a>
                 <a href="suspected-data.html">QC</a>
+                <a href="internal-audit.html">Internal audit</a><a href="external-audit.html">External audit</a>
+                <a href="iso-9001.html">ISO 9001:2015</a>
+                <a href="return-forms.html">Return forms</a>
                 <a href="instruments.html">Instruments</a>
                 <a href="station-instruments.html">Station instruments</a>
                 <a href="volunteer-data.html">Volunteer data</a>
                 <a href="station-volunteers.html">Volunteers at stations</a>
                 <a href="reporting-status.html">Reporting</a>
+                <a href="extremes.html">Extreme</a>
                 <a href="data-requests.html">Requests</a>
                 <a href="kpi.html">Dashboard</a>
                 <a href="search.html">Search</a>
@@ -115,6 +119,22 @@
                     <img class="route-icon" src="assets/icons/shield-check.svg" alt="">
                     <span class="route-kicker">Data assurance</span><h3>Quality control</h3><p>Report suspected data, resolve technical causes, and complete final review.</p><strong>Open workspace</strong>
                 </a>
+                <a class="operation-route route-quality" data-tool-page="internal-audit.html" href="internal-audit.html">
+                    <img class="route-icon" src="assets/icons/clipboard-check.svg" alt="">
+                    <span class="route-kicker">Governance</span><h3>Internal audit</h3><p>Register non-conformities, assign an auditee team, follow corrective action, and verify closure.</p><strong>Open register</strong>
+                </a>
+                <a class="operation-route route-quality" data-tool-page="external-audit.html" href="external-audit.html">
+                    <img class="route-icon" src="assets/icons/clipboard-check.svg" alt="">
+                    <span class="route-kicker">Governance</span><h3>External audit</h3><p>Keep external findings separate while tracking resolution and auditor verification.</p><strong>Open register</strong>
+                </a>
+                <a class="operation-route route-quality" data-tool-page="iso-9001.html" href="iso-9001.html">
+                    <img class="route-icon" src="assets/icons/shield-check.svg" alt="">
+                    <span class="route-kicker">Quality management</span><h3>ISO 9001:2015</h3><p>Read the clause-by-clause quality-management guide, climate amendment, and implementation checklist.</p><strong>Open guide</strong>
+                </a>
+                <a class="operation-route route-inventory" data-tool-page="return-forms.html" href="return-forms.html">
+                    <img class="route-icon" src="assets/icons/inbox.svg" alt="">
+                    <span class="route-kicker">Document control</span><h3>Return forms</h3><p>Track each form from the station through HQ supervision, data processing, and archive.</p><strong>Open register</strong>
+                </a>
                 <a class="operation-route route-instruments" data-tool-page="instruments.html" href="instruments.html">
                     <img class="route-icon" src="assets/icons/gauge.svg" alt="">
                     <span class="route-kicker">Equipment catalog</span><h3>Instruments</h3><p>Define measurement equipment, categories, parameters, and availability.</p><strong>Open workspace</strong>
@@ -127,6 +147,10 @@
                     <img class="route-icon" src="assets/icons/chart-no-axes-combined.svg" alt="">
                     <span class="route-kicker">Observation volume</span><h3>Data counts</h3><p>Record and compare monthly data totals by station category.</p><strong>Open workspace</strong>
                 </a>
+                <a class="operation-route route-reporting" data-tool-page="extremes.html" href="extremes.html">
+                    <img class="route-icon" src="assets/icons/chart-no-axes-combined.svg" alt="">
+                    <span class="route-kicker">Observation analysis</span><h3>Extreme</h3><p>Review the minimum and maximum uploaded values for every station element.</p><strong>Open workspace</strong>
+                </a>
                 <a class="operation-route route-reporting" data-tool-page="station-performance.html" href="station-performance.html">
                     <img class="route-icon" src="assets/icons/gauge.svg" alt="">
                     <span class="route-kicker">Monthly assessment</span><h3>Station performance</h3><p>Record monthly scores, retain reports, and compare station performance.</p><strong>Open workspace</strong>
@@ -134,6 +158,14 @@
                 <a class="operation-route route-reporting" data-tool-page="station-performance-upload.html" href="station-performance-upload.html">
                     <img class="route-icon" src="assets/icons/gauge.svg" alt="">
                     <span class="route-kicker">Observation completeness</span><h3>Station performance by data upload</h3><p>Calculate availability from uploaded observations and generate reports.</p><strong>Open workspace</strong>
+                </a>
+                <a class="operation-route route-reporting" data-tool-page="rainfall-report.html" href="rainfall-report.html">
+                    <img class="route-icon" src="assets/icons/chart-no-axes-combined.svg" alt="">
+                    <span class="route-kicker">Daily observations</span><h3>Rainfall report</h3><strong>Open workspace</strong>
+                </a>
+                <a class="operation-route route-requests" data-tool-page="memo-tcs.html" href="memo-tcs.html">
+                    <img class="route-icon" src="assets/icons/clipboard-check.svg" alt="">
+                    <span class="route-kicker">Domestic missions</span><h3>Travel clearances</h3><p>Prepare individual TCs and review allowances.</p><strong>Open workspace</strong>
                 </a>
                 <a class="operation-route route-volunteer" data-tool-page="station-visitors.html" href="station-visitors.html">
                     <img class="route-icon" src="assets/icons/users-round.svg" alt="">
@@ -184,7 +216,7 @@
     </main>
 
     <script src="js/config.js"></script>
-    <script src="js/api.js?v=20261014dataupload"></script>
-    <script src="js/home.js?v=20261012panels"></script>
+    <script src="js/api.js?v=20261130returnforms"></script>
+    <script src="js/home.js?v=20261130returnforms"></script>
 </body>
 </html>

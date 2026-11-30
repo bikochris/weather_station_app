@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sites | Station Operations</title>
-    <link rel="stylesheet" href="css/app.css?v=20261014dataupload">
+    <title>Sites | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261130siteorigin">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="css/location-map.css?v=20261013dots">
 </head>
@@ -13,7 +13,7 @@
         <div class="header-inner">
             <div>
                 <p class="eyebrow">Operations</p>
-                <h1>Station Operations</h1>
+                <h1>Weather Stations Management System</h1>
             </div>
             <nav aria-label="Primary navigation">
                 <a href="index.html">Home</a>
@@ -48,6 +48,15 @@
                     <button class="secondary-button" id="refreshSites" type="button">Refresh</button>
                 </div>
                 <form id="siteLocationSearch" class="form-grid site-location-search">
+                    <div class="field span-2 site-origin-field">
+                        <label for="siteOriginSearch">Search a site to find its nearest sites</label>
+                        <div class="site-origin-combobox">
+                            <input id="siteOriginSearch" type="search" placeholder="Type a site, station, district or sector" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="siteOriginSuggestions">
+                            <div id="siteOriginSuggestions" class="site-origin-suggestions" role="listbox" hidden></div>
+                        </div>
+                        <small>Choose a site from the results. Its saved location is used to list nearby sites.</small>
+                    </div>
+                    <p class="site-location-divider span-2" aria-hidden="true"><span>or search by coordinates</span></p>
                     <div class="field"><label for="originLatitude">Search latitude</label><input id="originLatitude" type="number" step="any" min="-90" max="90" placeholder="e.g. -1.95" required></div>
                     <div class="field"><label for="originLongitude">Search longitude</label><input id="originLongitude" type="number" step="any" min="-180" max="180" placeholder="e.g. 30.06" required></div>
                     <div class="form-actions span-2"><button type="submit">Find nearest sites</button><button id="clearSiteLocation" type="button" class="secondary-button">Clear location</button></div>
@@ -123,6 +132,6 @@
     <script src="js/api.js?v=20261014dataupload"></script>
     <script src="vendor/leaflet/leaflet.js"></script>
     <script src="js/location-map.js?v=20261013dots"></script>
-    <script src="js/sites.js?v=20261013filtered"></script>
+    <script src="js/sites.js?v=20261130siteorigin"></script>
 </body>
 </html>

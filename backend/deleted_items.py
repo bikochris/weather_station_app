@@ -19,9 +19,12 @@ DELETED_SPECS = {
     "agenda": ("agenda_items", "agenda_id"),
     "ideas": ("ideas", "idea_id"),
     "stations": ("stations", "station_id"),
+    "station_profile_photos": ("station_profile_photos", "station_id"),
+    "site_contacts": ("station_site_contacts", "contact_id"),
     "users": ("users", "user_id"),
     "instruments": ("instruments", "instrument_id"),
     "maintenance": ("maintenance_records", "maintenance_id"),
+    "maintenance_arg_download": ("maintenance_arg_downloads", "maintenance_id"),
     "station_instruments": ("station_instruments", "station_instrument_id"),
     "suspected_data": ("suspected_data_records", "suspected_data_id"),
     "station_inspections": ("station_inspections", "inspection_id"),
@@ -95,7 +98,7 @@ def _add_rows(blocks, cursor, table, key, value):
 
 
 def _record_title(row, entity_type, entity_id):
-    for key in ("title", "station_name", "instrument_name", "full_name", "volunteer_name",
+    for key in ("title", "station_name", "contact_name", "instrument_name", "full_name", "volunteer_name",
                 "original_filename", "name", "station_code", "category", "report_month"):
         if row.get(key):
             return str(row[key])[:255]
@@ -188,12 +191,28 @@ def archive_deleted_item(connection, entity_type, entity_id, user, *, fiscal_sta
                 blocks.append({"table": "volunteer_report_comments", "rows": comments})
             if not blocks:
                 raise HTTPException(status_code=404, detail="No volunteer data to delete")
+            if any(not file.get("uploaded_by_username") or
+                   file["uploaded_by_username"] != user["username"] for file in files):
+                raise HTTPException(status_code=403, detail="Only the original uploader can delete these files")
+            if any(comment.get("commented_by_username") != user["username"] for comment in comments):
+                raise HTTPException(status_code=409, detail="Another account has commented on this month")
+            cursor.execute("""SELECT 1 FROM record_edit_history
+                WHERE entity_type = 'volunteer_data' AND entity_id = %s
+                AND changed_by_username <> %s LIMIT 1""",
+                (month[:7], user["username"]))
+            if cursor.fetchone():
+                raise HTTPException(status_code=409, detail="Another account has worked on this month")
             row = {"report_month": month}
         else:
             if entity_type not in DELETED_SPECS:
                 raise ValueError("Unsupported deleted item type")
             table, key = DELETED_SPECS[entity_type]
-            if entity_type == "maintenance_frequencies":
+            if entity_type == "station_profile_photos":
+                station_id, photo_view = str(entity_id).split("|", 1)
+                cursor.execute("SELECT * FROM station_profile_photos WHERE station_id = %s AND photo_view = %s",
+                               (station_id, photo_view))
+                parent = cursor.fetchall()
+            elif entity_type == "maintenance_frequencies":
                 cursor.execute("SELECT * FROM category_maintenance_targets WHERE station_category = %s AND fiscal_start_year = %s",
                                (entity_id, fiscal_start_year))
                 parent = cursor.fetchall()
@@ -203,8 +222,41 @@ def archive_deleted_item(connection, entity_type, entity_id, user, *, fiscal_sta
                 raise HTTPException(status_code=404, detail="Record not found")
             blocks.append({"table": table, "rows": parent})
             row = parent[0]
+            if entity_type not in {"users", "instruments", "visitor_categories", "maintenance_frequencies"}:
+                owner_id = next((row.get(key) for key in
+                                 ("created_by_user_id", "recorded_by_user_id", "uploaded_by_user_id")
+                                 if row.get(key) is not None), None)
+                owner_name = next((row.get(key) for key in
+                                   ("created_by_username", "recorded_by_username", "uploaded_by_username")
+                                   if row.get(key)), None)
+                if owner_id is None and not owner_name:
+                    raise HTTPException(status_code=409, detail="This legacy record has no identifiable creator and cannot be deleted")
+                if owner_id is not None or owner_name:
+                    owned = (owner_id == user.get("user_id") if owner_id is not None
+                             else owner_name == user.get("username"))
+                    if not owned:
+                        raise HTTPException(status_code=403, detail="Only the original creator can delete this record")
+                    if entity_type == "reporting_status":
+                        cursor.execute("""SELECT 1 FROM monthly_reporting_changes
+                            WHERE reporting_status_id = %s AND changed_by_username <> %s LIMIT 1""",
+                            (entity_id, user["username"]))
+                    else:
+                        cursor.execute("""SELECT 1 FROM record_edit_history
+                            WHERE entity_type = %s AND entity_id = %s AND changed_by_username <> %s LIMIT 1""",
+                            (entity_type, str(entity_id), user["username"]))
+                    if cursor.fetchone():
+                        raise HTTPException(status_code=409, detail="This record has been worked on by another account and cannot be deleted")
+                    if entity_type == "station_inspections":
+                        cursor.execute("""SELECT 1 FROM station_inspection_comments
+                            WHERE inspection_id = %s AND commented_by_username <> %s LIMIT 1""",
+                            (entity_id, user["username"]))
+                        if cursor.fetchone():
+                            raise HTTPException(status_code=409, detail="This inspection has been reviewed by another account and cannot be deleted")
             if entity_type == "maintenance":
                 _add_rows(blocks, cursor, "maintenance_record_instruments", "maintenance_id", entity_id)
+                _add_rows(blocks, cursor, "maintenance_record_checklist_items", "maintenance_id", entity_id)
+                _add_rows(blocks, cursor, "maintenance_arg_downloads", "maintenance_id", entity_id)
+                _add_rows(blocks, cursor, "maintenance_qc_resolutions", "maintenance_id", entity_id)
             elif entity_type == "instruments":
                 _add_rows(blocks, cursor, "instrument_station_categories", "instrument_id", entity_id)
                 assignments = _add_rows(blocks, cursor, "station_instruments", "instrument_id", entity_id)
@@ -212,9 +264,12 @@ def archive_deleted_item(connection, entity_type, entity_id, user, *, fiscal_sta
                     _add_rows(blocks, cursor, "station_instrument_availability", "station_instrument_id", assignment["station_instrument_id"])
             elif entity_type == "station_instruments":
                 _add_rows(blocks, cursor, "station_instrument_availability", "station_instrument_id", entity_id)
+            elif entity_type == "suspected_data":
+                _add_rows(blocks, cursor, "maintenance_qc_resolutions", "suspected_data_id", entity_id)
             elif entity_type == "users":
                 _add_rows(blocks, cursor, "user_station_assignments", "user_id", entity_id)
             elif entity_type == "stations":
+                _add_rows(blocks, cursor, "station_profile_photos", "station_id", entity_id)
                 _add_rows(blocks, cursor, "station_performance", "station_id", entity_id)
                 _add_rows(blocks, cursor, "user_station_assignments", "station_id", entity_id)
                 _add_rows(blocks, cursor, "station_maintenance_frequencies", "station_id", entity_id)
@@ -269,6 +324,7 @@ def restore_deleted_item(connection, deleted_item_id, user):
         blocks = json.loads(zlib.decompress(item["payload"]).decode("utf-8"))
         allowed = {table for table, _ in DELETED_SPECS.values()} | {
             "volunteer_data_files", "volunteer_report_comments", "maintenance_record_instruments",
+            "maintenance_record_checklist_items", "maintenance_qc_resolutions",
             "instrument_station_categories", "user_station_assignments", "station_maintenance_frequencies",
             "maintenance_report_stations", "pre_maintenance_report_stations",
             "station_inspection_report_stations", "station_inspection_comments", "station_inspection_photos",

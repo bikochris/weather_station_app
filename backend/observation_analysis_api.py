@@ -6,18 +6,21 @@ import sqlite3
 from threading import Lock
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
-from .observation_analysis_store import open_index, index_source, stored_source, time_range
+from .observation_analysis_store import (
+    open_index, index_source, stored_source, time_range, uploaded_data_counts,
+    uploaded_element_extremes,
+)
 
 INDEX_LOCK = Lock()
 LOGGER = logging.getLogger("uvicorn.error")
 COMPARISONS = [
-    dict(id="temperature",label="Air temperature",manual_element="101",automatic_element="1012",method="hourly"),
-    dict(id="humidity",label="Relative humidity",manual_element="105",automatic_element="1022",method="hourly"),
-    *[dict(id=f"soil-{depth}",label=f"Soil temperature at {depth} cm",manual_element=manual,automatic_element=automatic,method="hourly")
+    dict(id="temperature",label="Air temperature",manual_element="101",automatic_element="1012",method="hourly",unit="\u00b0C"),
+    dict(id="humidity",label="Relative humidity",manual_element="105",automatic_element="1022",method="hourly",unit="%"),
+    *[dict(id=f"soil-{depth}",label=f"Soil temperature at {depth} cm",manual_element=manual,automatic_element=automatic,method="hourly",unit="\u00b0C")
       for depth,manual,automatic in [(10,"176","2112"),(20,"177","2212"),(50,"179","2312"),(100,"180","2412")]],
-    dict(id="maximum-temperature",label="Daily maximum temperature",manual_element="2",automatic_element="1012",method="max"),
-    dict(id="minimum-temperature",label="Daily minimum temperature",manual_element="3",automatic_element="1012",method="min"),
-    dict(id="rainfall",label="Meteorological-day rainfall",manual_element="5",automatic_element="1107",method="sum"),
+    dict(id="maximum-temperature",label="Daily maximum temperature",manual_element="2",automatic_element="1012",method="max",unit="\u00b0C"),
+    dict(id="minimum-temperature",label="Daily minimum temperature",manual_element="3",automatic_element="1012",method="min",unit="\u00b0C"),
+    dict(id="rainfall",label="Meteorological-day rainfall",manual_element="5",automatic_element="1107",method="sum",unit="mm"),
 ]
 
 
@@ -61,12 +64,78 @@ def map_stations(stations):
     return chosen
 
 
+def merge_uploaded_and_manual_counts(uploaded_rows, manual_rows):
+    """Use uploaded counts where available, with manual counts as historical fallback."""
+    uploaded_keys = {
+        (row["record_month"], category)
+        for row in uploaded_rows
+        for category in row.get("station_categories", [row["station_category"]])
+    }
+    rows = list(uploaded_rows)
+    warnings = []
+    for row in manual_rows:
+        categories = row["station_categories"]
+        covered = {(row["record_month"], category) for category in categories}
+        if covered.issubset(uploaded_keys):
+            continue
+        if len(categories) > 1 and covered.intersection(uploaded_keys):
+            warnings.append(
+                f"Manual combined count for {row['record_month']} ({' + '.join(categories)}) "
+                "was not included because uploaded data covers only part of that combined entry."
+            )
+            continue
+        rows.append(row)
+    return sorted(rows, key=lambda row: (row["record_month"], row["station_category"]), reverse=True), warnings
+
+
+def overall_element_extremes(rows):
+    """Combine station extremes into one meaningful result for each element.
+
+    Elements can use different units, so an overall result is deliberately kept
+    per element rather than comparing rainfall, temperature, humidity, and so
+    on in one number. Ties use the same timestamp logic as the station rows:
+    the earliest minimum and the latest maximum are shown.
+    """
+    grouped = {}
+    for row in rows:
+        key = row["element_id"]
+        item = grouped.setdefault(key, dict(
+            element_id=key,
+            minimum=None, minimum_at=None, minimum_station_code=None, minimum_station_name=None,
+            maximum=None, maximum_at=None, maximum_station_code=None, maximum_station_name=None,
+            readings=0, stations=set(), first_at=None, last_at=None,
+        ))
+        item["readings"] += row["readings"]
+        item["stations"].add(row["station_code"])
+        item["first_at"] = min(value for value in [item["first_at"], row["first_at"]] if value is not None)
+        item["last_at"] = max(value for value in [item["last_at"], row["last_at"]] if value is not None)
+
+        minimum_key = (row["minimum"], row["minimum_at"], row["station_code"])
+        current_minimum_key = None if item["minimum"] is None else (
+            item["minimum"], item["minimum_at"], item["minimum_station_code"])
+        if current_minimum_key is None or minimum_key < current_minimum_key:
+            item.update(minimum=row["minimum"], minimum_at=row["minimum_at"],
+                        minimum_station_code=row["station_code"], minimum_station_name=row["station_name"])
+
+        # A later occurrence is the most useful timestamp when the maximum is
+        # shared by multiple observations or stations.
+        maximum_key = (row["maximum"], row["maximum_at"], row["station_code"])
+        current_maximum_key = None if item["maximum"] is None else (
+            item["maximum"], item["maximum_at"], item["maximum_station_code"])
+        if current_maximum_key is None or maximum_key > current_maximum_key:
+            item.update(maximum=row["maximum"], maximum_at=row["maximum_at"],
+                        maximum_station_code=row["station_code"], maximum_station_name=row["station_name"])
+
+    return [dict(item, stations=len(item["stations"]))
+            for _, item in sorted(grouped.items(), key=lambda pair: (len(pair[0]), pair[0]))]
+
+
 def install_analysis_routes(app):
     from . import main as core
-    from .observation_analysis_engine import comparisons, monitoring
+    from .observation_analysis_engine import comparisons, monitoring, rainfall_records
 
     def registry(cursor, user):
-        sql = "SELECT s.station_code,s.station_name,s.station_category,s.latitude,s.longitude,s.altitude FROM stations s"
+        sql = "SELECT s.station_code,s.station_name,s.station_category,s.district,s.latitude,s.longitude,s.altitude FROM stations s"
         params = ()
         if user["department"] in core.ASSIGNED_STATION_ROLES:
             sql += " JOIN user_station_assignments a ON a.station_id=s.station_id WHERE a.user_id=%s"
@@ -108,6 +177,70 @@ def install_analysis_routes(app):
         except BaseException:
             if index is not None: index.close()
             raise
+        finally:
+            if "cursor" in locals(): cursor.close()
+            mysql.close()
+
+    def manual_data_counts(month_from=None, month_to=None, categories=()):
+        """Read legacy/manual counts so historical months stay available in the same view."""
+        mysql = core.get_connection()
+        try:
+            cursor = mysql.cursor(dictionary=True)
+            conditions, parameters = [], []
+            if month_from:
+                conditions.append("record_month >= %s")
+                parameters.append(month_from + "-01")
+            if month_to:
+                conditions.append("record_month <= %s")
+                parameters.append(month_to + "-01")
+            category_set = set(categories)
+            single_query = """SELECT DATE_FORMAT(record_month, '%Y-%m') AS record_month,
+                station_category, record_count, notes, recorded_by_username
+                FROM monthly_category_data_counts"""
+            if conditions:
+                single_query += " WHERE " + " AND ".join(conditions)
+            cursor.execute(single_query, tuple(parameters))
+            items = []
+            for row in cursor.fetchall():
+                if category_set and row["station_category"] not in category_set:
+                    continue
+                row["station_categories"] = [row["station_category"]]
+                row["entry_type"] = "manual"
+                items.append(row)
+            combined_query = """SELECT DATE_FORMAT(record_month, '%Y-%m') AS record_month,
+                category_key, record_count, notes, recorded_by_username
+                FROM monthly_combined_data_counts"""
+            if conditions:
+                combined_query += " WHERE " + " AND ".join(conditions)
+            cursor.execute(combined_query, tuple(parameters))
+            for row in cursor.fetchall():
+                row["station_categories"] = row.pop("category_key").split("|")
+                if category_set and not category_set.intersection(row["station_categories"]):
+                    continue
+                row["station_category"] = " + ".join(row["station_categories"])
+                row["entry_type"] = "manual"
+                items.append(row)
+            return items
+        finally:
+            if "cursor" in locals(): cursor.close()
+            mysql.close()
+
+    def configured_element_names():
+        """Read friendly element labels from the saved upload configuration."""
+        mysql = core.get_connection()
+        try:
+            cursor = mysql.cursor(dictionary=True)
+            cursor.execute("SELECT configuration FROM data_upload_config WHERE config_id = 1")
+            saved = cursor.fetchone() or {}
+            configuration = saved.get("configuration") or "{}"
+            if isinstance(configuration, str):
+                import json
+                configuration = json.loads(configuration)
+            return {
+                str(parameter["element_id"]): parameter.get("name") or f"Element {parameter['element_id']}"
+                for parameter in configuration.get("parameters", [])
+                if parameter.get("element_id") is not None
+            }
         finally:
             if "cursor" in locals(): cursor.close()
             mysql.close()
@@ -165,6 +298,116 @@ def install_analysis_routes(app):
         finally:
             index.close()
 
+    @app.get("/observation-analysis/station-summary/{station_code}")
+    def station_summary(station_code: str, user=Depends(core.require_password_change_complete)):
+        index = None
+        try:
+            index, stations, _, warnings = prepare(user)
+            if station_code not in {row["station_code"] for row in stations}:
+                raise HTTPException(status_code=404, detail="Station not found")
+            rows = index.execute("""SELECT element, COUNT(*) AS readings,
+                MIN(stamp) AS first_at, MAX(stamp) AS latest_at
+                FROM observations WHERE station = ? GROUP BY element ORDER BY element""",
+                (station_code,)).fetchall()
+            elements = []
+            for element, readings, first_at, latest_at in rows:
+                latest = index.execute("""SELECT value FROM observations
+                    WHERE station = ? AND element = ? AND stamp = ?""",
+                    (station_code, element, latest_at)).fetchone()
+                elements.append(dict(element_id=element, readings=readings,
+                                     first_at=first_at, latest_at=latest_at,
+                                     latest_value=latest[0] if latest else None))
+            return dict(elements=elements, total_readings=sum(item["readings"] for item in elements),
+                        warnings=warnings)
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail="Observation index is busy or unavailable. Please retry shortly.") from exc
+        finally:
+            if index is not None: index.close()
+
+    @app.get("/observation-analysis/data-counts")
+    def observation_data_counts(month_from: str | None=None, month_to: str | None=None,
+                                station_categories: str | None=None,
+                                user=Depends(core.require_password_change_complete)):
+        index = None
+        try:
+            index, stations, _, warnings = prepare(user)
+            categories = [value.strip() for value in station_categories.split("|") if value.strip()] if station_categories else []
+            uploaded_rows = uploaded_data_counts(index, stations, month_from, month_to, categories)
+            manual_rows = manual_data_counts(month_from, month_to, categories)
+            rows, manual_warnings = merge_uploaded_and_manual_counts(uploaded_rows, manual_rows)
+            warnings.extend(manual_warnings)
+            by_month = {}
+            for row in rows:
+                key = row["record_month"]
+                by_month[key] = by_month.get(key, 0) + row["record_count"]
+            return dict(items=rows, summary=dict(
+                records=sum(by_month.values()), entries=len(rows),
+                categories=len({category for row in rows for category in row["station_categories"]}),
+                uploaded_records=sum(row["record_count"] for row in rows if row["entry_type"] == "uploaded"),
+                manual_records=sum(row["record_count"] for row in rows if row["entry_type"] == "manual"),
+                by_month=dict(sorted(by_month.items()))
+            ), warnings=warnings)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail="Observation index is busy or unavailable. Please retry shortly.") from exc
+        finally:
+            if index is not None: index.close()
+
+    @app.get("/observation-analysis/extremes")
+    def observation_extremes(station_code: str | None=None, station_categories: str | None=None,
+                             element_id: str | None=None, start: str | None=None, end: str | None=None,
+                             user=Depends(core.require_password_change_complete)):
+        index = None
+        try:
+            index, stations, _, warnings = prepare(user)
+            requested_categories = [value.strip() for value in station_categories.split("|") if value.strip()] \
+                if station_categories else []
+            category_choices = {station["station_category"] for station in stations}
+            if set(requested_categories) - category_choices:
+                raise ValueError("Choose only available station categories")
+            if requested_categories:
+                available_stations = [station for station in stations if station["station_category"] in requested_categories]
+            else:
+                available_stations = stations
+            stations = selected(station_code, available_stations, "station_code")
+            rows = uploaded_element_extremes(index, stations, start, end)
+            element_choices = sorted({row["element_id"] for row in rows}, key=lambda value: (len(value), value))
+            requested_elements = [value.strip() for value in element_id.split("|") if value.strip()] if element_id else []
+            if set(requested_elements) - set(element_choices):
+                raise ValueError("Choose only elements available for the selected stations and period")
+            if requested_elements:
+                rows = [row for row in rows if row["element_id"] in requested_elements]
+            names = configured_element_names()
+            for row in rows:
+                row["element_name"] = names.get(row["element_id"], f"Element {row['element_id']}")
+            overall = overall_element_extremes(rows)
+            for row in overall:
+                row["element_name"] = names.get(row["element_id"], f"Element {row['element_id']}")
+            return dict(
+                items=rows,
+                overall_extremes=overall,
+                stations=available_stations,
+                station_categories=sorted(category_choices, key=str.casefold),
+                elements=[dict(element_id=value, element_name=names.get(value, f"Element {value}"))
+                          for value in element_choices],
+                summary=dict(
+                    stations=len({row["station_code"] for row in rows}),
+                    elements=len({row["element_id"] for row in rows}),
+                    readings=sum(row["readings"] for row in rows),
+                    entries=len(rows),
+                ),
+                start=start,
+                end=end,
+                warnings=warnings,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail="Observation index is busy or unavailable. Please retry shortly.") from exc
+        finally:
+            if index is not None: index.close()
+
     @app.get("/observation-analysis/comparison")
     def comparison(pair_id: str | None=None, comparison_id: str | None=None, start: str | None=None,
         end: str | None=None, period: str=Query(default="hour",pattern="^(hour|day|week|month)$"), days: bool=False,
@@ -210,6 +453,32 @@ def install_analysis_routes(app):
             raise HTTPException(status_code=422,detail=str(exc)) from exc
         except sqlite3.Error as exc:
             raise HTTPException(status_code=503,detail="Observation index is busy or unavailable. Please retry shortly.") from exc
+        finally:
+            if index is not None: index.close()
+
+    @app.get("/observation-analysis/rainfall-records")
+    def rain_records(station_code: str | None=None, start: str | None=None, end: str | None=None,
+                     mode: str=Query(default="latest", pattern="^(latest|accumulation)$"),
+                     format: str=Query(default="json", pattern="^(json|csv)$"),
+                     user=Depends(core.require_password_change_complete)):
+        index = None
+        try:
+            index, stations, _, warnings = prepare(user)
+            stations = selected(station_code, stations, "station_code")
+            if mode == "accumulation":
+                if not start or not end:
+                    raise ValueError("Choose both start and end days for rainfall accumulation")
+                start, end = time_range(start, end, index,
+                                        [row["station_code"] for row in stations], days=True)
+            data = rainfall_records(index, stations, mode, start, end)
+            data.update(mode=mode, start=start if mode == "accumulation" else None,
+                        end=end if mode == "accumulation" else None, summary=dict(mode=mode))
+            data["warnings"].extend(warnings)
+            return output(data, format, f"rainfall-{mode}")
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail="Observation index is busy or unavailable. Please retry shortly.") from exc
         finally:
             if index is not None: index.close()
 

@@ -1,0 +1,54 @@
+.rainfall-report-page { background: #f4f7f8; }
+.rainfall-main { width: min(100%, 1600px); margin: 0 auto; padding: 30px clamp(18px, 3vw, 48px) 70px; background: #fff; }
+.rainfall-page-heading { margin-bottom: 22px; }
+.rainfall-page-heading h2 { color: #153a4b; font-size: 27px; }
+.rainfall-section { padding: 24px 0 30px; border-top: 1px solid #d6e2e5; }
+.rainfall-section-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 16px; }
+.rainfall-section-heading h3 { margin: 0; color: #183e4e; font-size: 18px; }
+.rainfall-upload-form, .rainfall-filter-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 14px; }
+.rainfall-upload-form { align-items: start; }
+.rainfall-upload-form button { align-self: end; }
+.rainfall-file-field .file-drop-zone { padding: 10px 12px; }
+.rainfall-file-field .file-drop-heading { margin-bottom: 8px; }
+.rainfall-file-field .file-drop-heading img { width: 24px; height: 24px; }
+.rainfall-upload-form .rainfall-file-field { grid-column: span 2; }
+.rainfall-upload-form .field, .rainfall-filter-form .field { min-width: 0; }
+.rainfall-upload-form input, .rainfall-filter-form input, .rainfall-filter-form select { width: 100%; min-width: 0; }
+.rainfall-upload-form button, .rainfall-filter-form button { min-height: 48px; }
+.rainfall-filter-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rainfall-filter-form #rainfallApply { grid-column: 4; }
+.rainfall-export-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rainfall-result-summary { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 12px 0; color: #536f7b; font-size: 13px; }
+.rainfall-result-summary strong { color: #153a4b; }
+.rainfall-message { margin: 12px 0 0; color: #436874; font-size: 13px; }
+.rainfall-message:empty { display: none; }
+.rainfall-message[data-error="true"] { color: #a12c3d; }
+.rainfall-heatmap-panel { margin: 4px 0 22px; padding: 18px; border: 1px solid #bfd9df; border-radius: 8px; background: #f8fcfc; }
+.rainfall-heatmap-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px 30px; flex-wrap: wrap; }
+.rainfall-heatmap-heading h4 { margin: 0; color: #153a4b; font-size: 16px; }
+.rainfall-heatmap-heading p, .rainfall-heatmap-meta { margin: 5px 0 0; color: #587380; font-size: 13px; }
+.rainfall-heatmap-meta { min-height: 19px; }
+.rainfall-heatmap { min-height: 330px; margin-top: 12px; overflow: hidden; border: 1px solid #d2e4e7; border-radius: 5px; background: #edf6f7; }
+.rainfall-heatmap-empty { margin: 0; padding: 128px 18px; color: #587380; font-size: 14px; text-align: center; }
+.rainfall-heatmap .weather-map-title { margin: 14px 16px 4px; color: #153a4b; font-size: 16px; line-height: 1.45; }
+.rainfall-heatmap .weather-map-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; margin: 0 16px 12px; color: #587380; font-size: 13px; }
+.rainfall-heatmap .weather-map-toolbar label { display: inline-flex; align-items: center; gap: 7px; color: #254a5a; font-weight: 600; cursor: pointer; }
+.rainfall-heatmap .weather-map-toolbar input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; margin: 0; accent-color: #168175; }
+.rainfall-heatmap .weather-geographic-map { width: 100%; height: 620px; background: #fff; border-top: 1px solid #c8dfe3; isolation: isolate; }
+.rainfall-heatmap .weather-map-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px; color: #365767; font-size: 13px; }
+.rainfall-heatmap .weather-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.rainfall-heatmap .weather-map-legend i { width: 24px; height: 16px; border: 1px solid #455044; }
+.rainfall-heatmap .weather-map-north { white-space: pre-line; padding: 7px 9px; color: #17212b; background: #ffffffde; font-size: 20px; line-height: 1.15; text-align: center; }
+.rainfall-heatmap .weather-district-label { color: #182914; font-size: 11px; font-weight: 600; text-align: center; text-shadow: 0 0 3px #fff, 0 0 3px #fff; white-space: nowrap; }
+.rainfall-heatmap .weather-station-marker { background: none; border: 0; }
+.rainfall-heatmap .weather-station-dot { display: block; width: 13px; height: 13px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #273c34; }
+.rainfall-heatmap .leaflet-popup-content { max-width: 260px; line-height: 1.55; overflow-wrap: anywhere; }
+.rainfall-main .table-wrap { max-height: 560px; overflow: auto; border: 1px solid #d6e2e5; }
+.rainfall-main table { width: 100%; border-collapse: collapse; }
+.rainfall-main th { position: sticky; top: 0; z-index: 1; background: #eaf1f3; color: #20495b; text-align: left; font-size: 12px; text-transform: uppercase; }
+.rainfall-main th, .rainfall-main td { padding: 11px 14px; border-bottom: 1px solid #e0e8eb; }
+.rainfall-main td { color: #284553; font-size: 13px; }
+.rainfall-main tbody tr:nth-child(even) { background: #f8fafb; }
+.rainfall-main td:nth-child(n + 4) { font-variant-numeric: tabular-nums; }
+@media (max-width: 950px) { .rainfall-upload-form, .rainfall-filter-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rainfall-upload-form .rainfall-file-field { grid-column: span 1; } .rainfall-filter-form #rainfallApply { grid-column: auto; } }
+@media (max-width: 620px) { .rainfall-main { padding: 22px 16px 50px; } .rainfall-upload-form, .rainfall-filter-form { grid-template-columns: 1fr; } .rainfall-export-actions { width: 100%; } .rainfall-export-actions button { flex: 1; } .rainfall-heatmap-panel { padding: 14px; } .rainfall-heatmap { min-height: 270px; } .rainfall-heatmap .weather-geographic-map { height: 450px; } .rainfall-heatmap .weather-district-label { display: none; } .rainfall-heatmap-empty { padding: 98px 12px; } .rainfall-main .table-wrap { overflow-x: auto; } .rainfall-main table { min-width: 680px; } }

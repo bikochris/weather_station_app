@@ -1,6 +1,7 @@
 let preMaintenanceStations = [];
 let preMaintenanceReports = [];
 let selectedPreMaintenanceReportStationIds = new Set();
+let preMaintenanceReportStations = [];
 let activePreMaintenanceReportDistrict = "";
 const preMaintenanceCollection = createCollectionState("period_end", "desc");
 
@@ -72,6 +73,7 @@ async function loadStationOptions() {
     }
 
     preMaintenanceStations = await response.json();
+    updatePreMaintenanceReportScope();
     filterSelect.replaceChildren();
     filterSelect.appendChild(new Option("All stations", ""));
     preMaintenanceStations.forEach((station) => {
@@ -86,14 +88,14 @@ async function loadStationOptions() {
 function renderPreMaintenanceReportDistricts() {
     const container = document.getElementById("maintenanceReportDistricts");
     const districts = Array.from(new Set(
-        preMaintenanceStations.map((station) => station.district).filter(Boolean)
+        preMaintenanceReportStations.map((station) => station.district).filter(Boolean)
     )).sort((left, right) => left.localeCompare(right));
     if (!districts.includes(activePreMaintenanceReportDistrict)) {
         activePreMaintenanceReportDistrict = districts[0] || "";
     }
     container.replaceChildren();
     districts.forEach((district) => {
-        const districtStations = preMaintenanceStations.filter((station) =>
+        const districtStations = preMaintenanceReportStations.filter((station) =>
             station.district === district
         );
         const selected = districtStations.filter((station) =>
@@ -121,7 +123,7 @@ function renderPreMaintenanceReportStationOptions() {
     const container = document.getElementById("maintenanceReportStations");
     const search = document.getElementById("reportStationSearch").value.trim().toLowerCase();
     container.replaceChildren();
-    const matching = preMaintenanceStations.filter((station) =>
+    const matching = preMaintenanceReportStations.filter((station) =>
         station.district === activePreMaintenanceReportDistrict
         && (!search || `${station.station_code} ${station.station_name}`.toLowerCase().includes(search))
     );
@@ -135,12 +137,16 @@ function renderPreMaintenanceReportStationOptions() {
         checkbox.addEventListener("change", () => {
             if (checkbox.checked) selectedPreMaintenanceReportStationIds.add(station.station_id);
             else selectedPreMaintenanceReportStationIds.delete(station.station_id);
-            setMetric("selectedReportStationCount", selectedPreMaintenanceReportStationIds.size);
+            updatePreMaintenanceReportStationCount();
             renderPreMaintenanceReportDistricts();
         });
         const text = document.createElement("span");
         text.textContent = station.station_name;
         text.title = station.station_name;
+        const category = document.createElement("small");
+        category.className = "report-station-category";
+        category.textContent = station.station_category || "Not classified";
+        text.appendChild(category);
         label.append(checkbox, text);
         container.appendChild(label);
     });
@@ -152,7 +158,24 @@ function renderPreMaintenanceReportStationOptions() {
             : "No district stations are available.";
         container.appendChild(message);
     }
-    setMetric("selectedReportStationCount", selectedPreMaintenanceReportStationIds.size);
+    updatePreMaintenanceReportStationCount();
+}
+
+function selectedPreMaintenanceReportIds() {
+    return Array.from(selectedPreMaintenanceReportStationIds);
+}
+
+function updatePreMaintenanceReportStationCount() {
+    setMetric("selectedReportStationCount", selectedPreMaintenanceReportIds().length);
+}
+
+function updatePreMaintenanceReportScope() {
+    preMaintenanceReportStations = maintenanceReportOptions(preMaintenanceStations,
+        document.getElementById("reportStationScope").value);
+    const allowed = new Set(preMaintenanceReportStations.map((station) => station.station_id));
+    selectedPreMaintenanceReportStationIds = new Set([...selectedPreMaintenanceReportStationIds].filter((id) => allowed.has(id)));
+    renderPreMaintenanceReportDistricts();
+    renderPreMaintenanceReportStationOptions();
 }
 
 function resetPreMaintenanceReportForm() {
@@ -162,8 +185,7 @@ function resetPreMaintenanceReportForm() {
     document.getElementById("reportPeriodEnd").value = today;
     selectedPreMaintenanceReportStationIds.clear();
     document.getElementById("reportStationSearch").value = "";
-    renderPreMaintenanceReportDistricts();
-    renderPreMaintenanceReportStationOptions();
+    updatePreMaintenanceReportScope();
 }
 
 async function downloadPreMaintenanceReport(report) {
@@ -322,7 +344,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         const parameters = new URLSearchParams({
             period_start: start,
             period_end: end,
-            station_ids: Array.from(selectedPreMaintenanceReportStationIds).join(","),
+            station_ids: selectedPreMaintenanceReportIds().join(","),
+            station_scope: document.getElementById("reportStationScope").value,
             filename: file.name
         });
         const notes = document.getElementById("maintenanceReportNotes").value.trim();
@@ -391,5 +414,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("reportStationSearch").addEventListener(
         "input",
         renderPreMaintenanceReportStationOptions
+    );
+    document.getElementById("reportStationScope").addEventListener(
+        "change", updatePreMaintenanceReportScope
     );
 });

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Return Forms | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261130returnforms">
+</head>
+<body class="return-forms-page">
+    <header class="app-header">
+        <div class="header-inner">
+            <div><p class="eyebrow">Document control</p><h1>Weather Stations Management System</h1></div>
+            <nav aria-label="Primary navigation">
+                <a href="index.html">Home</a><a href="stations.html">Stations</a><a href="sites.html">Sites</a>
+                <a href="maintenance.html">Maintenance</a><a href="station-inspections.html">Inspections</a>
+                <a href="discussions.html">Discussions</a><a href="suspected-data.html">QC</a>
+                <a href="internal-audit.html">Internal audit</a><a href="external-audit.html">External audit</a>
+                <a href="iso-9001.html">ISO 9001:2015</a><a class="active" href="return-forms.html">Return forms</a>
+                <a href="station-instruments.html">Station instruments</a><a href="reporting-status.html">Reporting</a>
+                <a href="kpi.html">Dashboard</a><a href="search.html">Search</a>
+                <a class="user-directory-access" href="users.html" hidden>Users</a>
+            </nav>
+            <div class="user-menu"><span><strong data-user-name></strong><small data-user-department></small></span><button class="header-button" type="button" data-logout>Sign out</button></div>
+        </div>
+    </header>
+
+    <main class="dashboard-layout return-forms-layout">
+        <div class="dashboard-content">
+            <section id="returnFormRegisterSection">
+                <div class="section-heading"><div>
+                    <p class="eyebrow">Station dispatch</p><h2>Register return form</h2>
+                    <p class="muted">Start the trace at the station. The form then moves in order through Observation Supervisor at HQ, Data Processing, and Archive.</p>
+                </div></div>
+                <form id="returnFormRegister" class="form-grid">
+                    <div class="field"><label for="returnFormStation">Station</label><select id="returnFormStation" required><option value="">Loading stations...</option></select></div>
+                    <div class="field"><label for="returnFormType">Form type</label><input id="returnFormType" list="returnFormTypes" maxlength="120" placeholder="Select or enter form type" required><datalist id="returnFormTypes"><option value="Daily observation form"></option><option value="Monthly observation return"></option><option value="Rainfall return form"></option><option value="Maintenance return form"></option><option value="Calibration certificate"></option></datalist></div>
+                    <div class="field"><label for="returnFormReference">Form or batch reference</label><input id="returnFormReference" maxlength="120" placeholder="Optional reference number"></div>
+                    <div class="field"><label for="returnFormItemCount">Number of forms / pages</label><input id="returnFormItemCount" type="number" min="1" max="10000" value="1" required></div>
+                    <div class="field"><label for="returnFormPeriodStart">Covered from</label><input id="returnFormPeriodStart" type="date"></div>
+                    <div class="field"><label for="returnFormPeriodEnd">Covered to</label><input id="returnFormPeriodEnd" type="date"></div>
+                    <div class="field"><label for="returnFormDispatchDate">Sent from station on</label><input id="returnFormDispatchDate" type="date" required></div>
+                    <div class="field span-2"><label for="returnFormNotes">Station note</label><textarea id="returnFormNotes" maxlength="3000" placeholder="Courier, handover book number, condition of the forms, or any other note."></textarea></div>
+                    <div class="form-actions span-2"><button type="submit">Register at station</button></div>
+                    <p id="returnFormRegisterMessage" class="message span-2" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section id="returnFormHandoverSection" hidden>
+                <div class="section-heading"><div>
+                    <p class="eyebrow">Chain of custody</p><h2>Record handover</h2><p id="returnFormHandoverContext" class="muted"></p>
+                </div><button id="cancelReturnFormHandover" type="button" class="secondary-button">Close</button></div>
+                <form id="returnFormHandover" class="form-grid">
+                    <input id="returnFormHandoverId" type="hidden">
+                    <div class="field"><label>Next office</label><input id="returnFormNextStage" readonly></div>
+                    <div class="field"><label for="returnFormHandoverDate">Handover date</label><input id="returnFormHandoverDate" type="date" required></div>
+                    <div class="field span-2"><label for="returnFormHandoverNote">Handover note</label><textarea id="returnFormHandoverNote" maxlength="3000" placeholder="Receipt number, receiver, delivery method, or any exception."></textarea></div>
+                    <div class="form-actions span-2"><button type="submit">Confirm handover</button></div>
+                    <p id="returnFormHandoverMessage" class="message span-2" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section>
+                <div class="section-heading history-heading"><div><p class="eyebrow">Handover register</p><h2>Return forms</h2></div>
+                    <div class="filter-bar return-form-filter-bar">
+                        <div class="field"><label for="returnFormStationFilter">Station</label><select id="returnFormStationFilter"><option value="">All stations</option></select></div>
+                        <div class="field"><label for="returnFormStageFilter">Current office</label><select id="returnFormStageFilter"><option value="">All offices</option><option value="Station">Station</option><option value="Observation Supervisor at HQ">Observation Supervisor at HQ</option><option value="Data Processing">Data Processing</option><option value="Archive">Archive</option></select></div>
+                        <div class="field"><label for="returnFormDateFrom">Moved from</label><input id="returnFormDateFrom" type="date"></div>
+                        <div class="field"><label for="returnFormDateTo">Moved to</label><input id="returnFormDateTo" type="date"></div>
+                        <button id="refreshReturnForms" class="secondary-button" type="button">Refresh</button>
+                    </div>
+                </div>
+                <div class="table-tools">
+                    <div class="field search-field"><label for="returnFormSearch">Search return forms</label><input id="returnFormSearch" type="search" placeholder="Station, form type, reference, district, note, or office"></div>
+                    <div class="field"><label for="returnFormPageSize">Rows per page</label><select id="returnFormPageSize"><option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select></div>
+                    <button id="returnFormExportCsv" type="button" class="secondary-button">Export CSV</button><button id="returnFormExportPdf" type="button" class="secondary-button">Export PDF</button>
+                </div>
+                <div class="table-wrap"><table class="return-forms-table" data-server-sorted="true"><thead><tr>
+                    <th data-sort="station">Station</th><th data-sort="form_type">Return form</th><th data-sort="items">Items</th><th data-sort="current_stage">Current office</th><th data-sort="current_stage_date">At office since</th><th>Days at office</th><th data-sort="created_by">Registered by</th><th>Actions</th>
+                </tr></thead><tbody id="returnFormsTable"><tr><td colspan="8">Loading return forms...</td></tr></tbody></table></div>
+                <div id="returnFormPagination" class="pagination-bar"></div>
+            </section>
+        </div>
+
+        <aside class="dashboard-sidebar" aria-label="Return-form summary">
+            <p class="eyebrow">Document route</p><h2>Return forms status</h2>
+            <div class="summary-panel"><div class="metric-grid">
+                <div class="metric-item"><span>Total forms</span><strong id="returnFormTotalMetric">0</strong></div>
+                <div class="metric-item"><span>At station</span><strong id="returnFormStationMetric">0</strong></div>
+                <div class="metric-item"><span>At HQ supervisor</span><strong id="returnFormSupervisorMetric">0</strong></div>
+                <div class="metric-item"><span>At data processing</span><strong id="returnFormProcessingMetric">0</strong></div>
+                <div class="metric-item"><span>Archived</span><strong id="returnFormArchiveMetric">0</strong></div>
+                <div class="metric-item"><span>Pending 7+ days</span><strong id="returnFormPendingMetric">0</strong></div>
+            </div></div>
+            <div class="return-form-route" aria-label="Return form route"><span>Station</span><span>Observation Supervisor at HQ</span><span>Data Processing</span><span>Archive</span></div>
+            <p class="muted">“Pending 7+ days” is a review prompt, not a service-level deadline.</p>
+        </aside>
+    </main>
+
+    <script src="js/config.js"></script><script src="js/api.js?v=20261130returnforms"></script><script src="js/return-forms.js?v=20261130returnforms"></script>
+</body>
+</html>
