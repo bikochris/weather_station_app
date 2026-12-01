@@ -254,6 +254,7 @@ async function requireSession() {
         pages?.add("internal-audit.html");
         pages?.add("external-audit.html");
         pages?.add("iso-9001.html");
+        pages?.add("wmo-qc-guide.html");
         pages?.add("return-forms.html");
     });
     for (const role of ["Data Quality Control Officer", "Observation Processing Officer", "Observation Supervisor at HQ"]) {
@@ -364,7 +365,7 @@ function revealPagePanel(element, options = {behavior: "smooth", block: "start"}
 function initializeCollapsibleFields() {
     const main = document.querySelector("main");
     const pageName = window.location.pathname.split("/").pop() || "index.html";
-    if (!main || ["index.html", "station-profile.html", "rainfall-report.html", "memo-tcs.html", "iso-9001.html"].includes(pageName) || document.body.classList.contains("auth-page")) return;
+    if (!main || ["index.html", "station-profile.html", "rainfall-report.html", "memo-tcs.html", "iso-9001.html", "wmo-qc-guide.html"].includes(pageName) || document.body.classList.contains("auth-page")) return;
     document.body.classList.add("section-menu-page");
     const icons = {
         "stations.html": "radio-tower", "sites.html": "map-pinned", "maintenance.html": "wrench",
@@ -611,6 +612,7 @@ function initializeShell() {
                 ["rainfall-report.html", "Rainfall report"],
                 ["memo-tcs.html", "Travel clearances"],
                 ["iso-9001.html", "ISO 9001:2015"],
+                ["wmo-qc-guide.html", "QC WMO Guide"],
                 ["return-forms.html", "Return forms"],
                 ["instrument-status-summary.html", "Instrument summary"],
                 ["maintenance-summary.html", "Maintenance summary"],
@@ -657,6 +659,7 @@ const PAGE_HELP = {
     "login.html": ["Sign in", "Enter the username and password assigned to your account, then select Sign in. If this is your first sign-in, follow the prompt to replace your temporary password. Contact an administrator if you cannot access your account."],
     "index.html": ["Home", "Select a workspace tile or use the navigation to open the area you need. The tiles and navigation reflect the pages available to your account."],
     "iso-9001.html": ["ISO 9001:2015", "Use this plain-language guide to review the standard’s quality-management requirements, the 2024 climate-action amendment, and related ISO guidance. For implementation or an audit, consult the licensed controlled standard."],
+    "wmo-qc-guide.html": ["QC WMO Guide", "Use this plain-language summary of WMO-No. 1269 to understand lifecycle quality assurance, quality-control test priorities, flags, archival, recovery, and the QA manager’s role. Apply locally approved procedures and thresholds when operating QC."],
     "return-forms.html": ["Return forms", "Register forms leaving a station and record every handover through Observation Supervisor at HQ, Data Processing, and Archive. The register preserves the responsible user, date, and note for each stage."],
     "stations.html": ["Stations", "Use the filters to find stations by location, category, or status. Open a row to view its edit history. Authorized users can add or edit a station, import records from the CSV template, and export the filtered list."],
     "sites.html": ["Sites", "Sites group stations that share a location. Filter the list to find a site, inspect its stations, and export the displayed results when needed."],

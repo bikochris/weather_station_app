@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QC WMO Guide | Weather Stations Management System</title>
+    <link rel="stylesheet" href="css/app.css?v=20261201wmoqcguide">
+</head>
+<body class="wmo-qc-guide-page">
+    <header class="app-header">
+        <div class="header-inner">
+            <div>
+                <p class="eyebrow">Data quality assurance</p>
+                <h1>Weather Stations Management System</h1>
+            </div>
+            <nav aria-label="Primary navigation">
+                <a href="index.html">Home</a>
+                <a href="stations.html">Stations</a>
+                <a href="sites.html">Sites</a>
+                <a href="maintenance.html">Maintenance</a>
+                <a href="station-inspections.html">Inspections</a>
+                <a href="suspected-data.html">QC</a>
+                <a href="internal-audit.html">Internal audit</a>
+                <a href="external-audit.html">External audit</a>
+                <a href="station-instruments.html">Station instruments</a>
+                <a href="iso-9001.html">ISO 9001:2015</a>
+                <a class="active" href="wmo-qc-guide.html">QC WMO Guide</a>
+                <a href="reporting-status.html">Reporting</a>
+                <a href="kpi.html">Dashboard</a>
+                <a href="search.html">Search</a>
+                <a class="user-directory-access" href="users.html" hidden>Users</a>
+            </nav>
+            <div class="user-menu">
+                <span><strong data-user-name></strong><small data-user-department></small></span>
+                <button class="header-button" type="button" data-logout>Sign out</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="iso-9001-main wmo-guide-main">
+        <section class="iso-hero wmo-hero" aria-labelledby="wmoGuideTitle">
+            <div>
+                <p class="eyebrow">WMO-No. 1269 · 2021 edition</p>
+                <h2 id="wmoGuideTitle">QC WMO Guide</h2>
+                <p class="iso-lead">A structured reference to <em>Guidelines on Surface Station Data Quality Control and Quality Assurance for Climate Applications</em>, organized using the publication’s chapter, section, and Annex names.</p>
+            </div>
+            <aside class="iso-source-card" aria-label="About this guide">
+                <strong>Use this as an operational guide</strong>
+                <p>It summarizes <em>Guidelines on Surface Station Data Quality Control and Quality Assurance for Climate Applications</em>. It does not replace national procedures, approved thresholds, or the original WMO publication.</p>
+                <p class="wmo-source-meta">Scope: surface observations for climate applications. The section headings and named tests on this page use WMO-No. 1269 terminology; use the source publication for the complete official text.</p>
+            </aside>
+        </section>
+
+        <nav class="iso-jump-nav" aria-label="WMO QC guide sections">
+            <a href="#principles">Principles</a>
+            <a href="#lifecycle">Data life cycle</a>
+            <a href="#operations">Operational detail</a>
+            <a href="#tests">QC tests</a>
+            <a href="#test-details">Test details</a>
+            <a href="#flags">Flags and archive</a>
+            <a href="#governance">QA manager</a>
+            <a href="#implementation">Implementation</a>
+        </nav>
+
+        <section class="iso-workbench wmo-workbench" aria-labelledby="wmoWorkbenchTitle">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO alignment workspace</p>
+                    <h2 id="wmoWorkbenchTitle">Find guidance and connect operational evidence</h2>
+                </div>
+                <p>Search topics such as rainfall, metadata, flags, sensors, archive, or calibration. The links point to the records that can provide supporting evidence in this system.</p>
+            </div>
+            <div class="iso-workbench-grid">
+                <div class="iso-search-panel">
+                    <label for="wmoGuideSearch">Search this WMO QC guide</label>
+                    <input id="wmoGuideSearch" type="search" placeholder="For example: rainfall, flags, metadata, archive" autocomplete="off">
+                    <p id="wmoGuideSearchStatus" class="iso-search-status" role="status">Showing all guide topics.</p>
+                </div>
+                <div class="iso-readiness-panel">
+                    <div>
+                        <p class="iso-readiness-label">Personal readiness checklist</p>
+                        <strong id="wmoReadinessLabel">0 of 8 starting actions complete</strong>
+                    </div>
+                    <progress id="wmoReadinessProgress" max="8" value="0">0%</progress>
+                    <button id="wmoReadinessReset" type="button" class="secondary-button">Reset checklist</button>
+                    <small>Saved only in this browser. It is a personal guide, not an official QC or audit record.</small>
+                </div>
+            </div>
+            <div class="iso-evidence-grid" aria-label="Related quality workspaces">
+                <a href="stations.html"><strong>Station and site metadata</strong><span>Record location, exposure, category, status, and changes affecting observation representativeness.</span></a>
+                <a href="station-instruments.html"><strong>Instrument traceability</strong><span>Maintain installed equipment, calibration, condition, and replacement information.</span></a>
+                <a href="maintenance.html"><strong>Maintenance and recovery</strong><span>Record field visits, findings, activities, recommendations, and data-recovery work.</span></a>
+                <a href="suspected-data.html"><strong>QC issue management</strong><span>Flag suspect values, investigate causes, route the response, and retain resolution evidence.</span></a>
+                <a href="reporting-status.html"><strong>Data-flow monitoring</strong><span>Identify expected station submissions, reporting gaps, and network status by month.</span></a>
+                <a href="data-counts.html"><strong>Completeness monitoring</strong><span>Review uploaded observation volume and find changes that may indicate flow or station issues.</span></a>
+                <a href="documents.html"><strong>Controlled evidence</strong><span>Keep procedures, inspection records, calibration evidence, and approved supporting documents.</span></a>
+                <a href="return-forms.html"><strong>Final routing and archive</strong><span>Track forms moving from the station through HQ, data processing, and archive.</span></a>
+            </div>
+        </section>
+
+        <section id="principles" class="iso-section" aria-labelledby="wmoPrinciplesHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 2</p>
+                    <h2 id="wmoPrinciplesHeading">Principles and general requirements for assuring high-quality data for climate applications</h2>
+                </div>
+                <p>Quality assurance is an end-to-end management process; quality control is the testing and investigation used to determine whether a reported value is fit for purpose.</p>
+            </div>
+            <div class="wmo-principle-grid">
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Preserve the original</h3>
+                    <p>Keep the original reading or received message, even when it is doubtful. Corrections must not erase the original; retain both values, their assessment, and the reason for change.</p>
+                </article>
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Document the full path</h3>
+                    <p>Document practices and traceability from station installation, observation and transmission through ingest, QC, archive, and recovery.</p>
+                </article>
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Flag every outcome</h3>
+                    <p>Use objective tests and retain a clear quality result for each data element. Flags must tell users what was checked and the confidence in the value.</p>
+                </article>
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Close the feedback loop</h3>
+                    <p>Analyse repeated failures, communicate them to observing-system and IT teams, correct systemic causes, and record the outcome.</p>
+                </article>
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Make observations fit for climate use</h3>
+                    <p>Use representative sites, qualified equipment, pre-deployment testing, calibration, resilient communications, trained observers, inspections, and documented station classification.</p>
+                </article>
+                <article class="wmo-principle-card" data-wmo-searchable>
+                    <h3>Use local knowledge</h3>
+                    <p>Adapt thresholds and test design to local climate zones, elevation, record length, network density, observation frequency, and available technical capacity.</p>
+                </article>
+            </div>
+            <div class="wmo-callout" data-wmo-searchable>
+                <strong>Important distinction</strong>
+                <p><b>QA</b> prevents and manages sources of poor quality across the system. <b>QC</b> detects and assesses suspect values or discontinuities. A flagged value needs investigation; a genuine extreme must not be discarded just because it is unusual.</p>
+            </div>
+        </section>
+
+        <section id="lifecycle" class="iso-section" aria-labelledby="wmoLifecycleHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 3</p>
+                    <h2 id="wmoLifecycleHeading">Elements of data life cycle quality assurance</h2>
+                </div>
+                <p>Each stage has a different control purpose. Quality information, source information, metadata, and recovery capability should follow the data through all five.</p>
+            </div>
+            <ol class="wmo-lifecycle" data-wmo-searchable>
+                <li>
+                    <span class="wmo-step-number">1</span>
+                    <div><h3>Observation</h3><p>Use representative, stable sites; tested and calibrated sensors; complete metadata; clear observer instructions; station-level range and consistency checks; planned maintenance; and real-time technical monitoring.</p></div>
+                </li>
+                <li>
+                    <span class="wmo-step-number">2</span>
+                    <div><h3>Delivery and ingest</h3><p>Monitor expected versus received data, timestamping, decoding, duplicate records, key-entry errors, corrupt messages, and system changes. Retain source records and error logs so lost data can be recovered and re-ingested.</p></div>
+                </li>
+                <li>
+                    <span class="wmo-step-number">3</span>
+                    <div><h3>Climate database QC</h3><p>Perform consistent delayed-mode manual, semi-automated, or automated QC after ingest. Use local thresholds, station metadata, time series, nearby stations, radar/satellite or model context, and qualified review.</p></div>
+                </li>
+                <li>
+                    <span class="wmo-step-number">4</span>
+                    <div><h3>Final archival</h3><p>Archive data with original messages, metadata, applied flags, versions, corrections, authorization controls, and an extractable audit trail. Keep hard-copy records in secure, controlled storage when applicable.</p></div>
+                </li>
+                <li>
+                    <span class="wmo-step-number">5</span>
+                    <div><h3>Disaster recovery</h3><p>Maintain multiple copies, off-site backups, recovery procedures, and tested restoration capability for electronic records. Image and protect paper records as part of data rescue and archive protection.</p></div>
+                </li>
+            </ol>
+        </section>
+
+        <section id="operations" class="iso-section" aria-labelledby="wmoOperationsHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Sections 3.2–3.6</p>
+                    <h2 id="wmoOperationsHeading">Elements of data life cycle quality assurance: detailed sections</h2>
+                </div>
+                <p>These expanded operational notes turn the five stages into work that station, maintenance, data-processing, IT, and archive teams can assign and verify.</p>
+            </div>
+            <div class="wmo-operation-library" data-wmo-searchable>
+                <details class="wmo-operation-detail" open>
+                    <summary><span>1</span><strong>Step 1: Observation</strong><em>WMO-No. 1269 · 3.2</em></summary>
+                    <div class="wmo-operation-content">
+                        <div class="wmo-operation-grid">
+                            <article><h3>Observation standards</h3><ul><li>Design and maintain the observing site against the applicable WMO standards for every element measured.</li><li>Use a representative location with stable exposure. Record obstacles, surface, horizon, landscape, land-use change, and photographs.</li><li>Classify the site and its performance for each variable. A station can be suitable for one element and unsuitable for another.</li><li>Investigate environmental changes such as tree growth, construction, altered drainage, irrigation, or nearby heat sources because they can create real-looking discontinuities.</li></ul></article>
+                            <article><h3>Observational metadata</h3><ul><li>Maintain station identifiers, coordinates, elevation, location history, observing programme, reporting method, and local observation times.</li><li>Maintain each instrument’s make, model, serial number, height/depth, configuration, calibration, service, repair, replacement, and software/firmware history.</li><li>Record observer, data-source, and transmission arrangements where relevant. Metadata must be accessible to the person who investigates a suspect value.</li><li>Update metadata promptly. Missing or outdated metadata makes automated tests weaker and can make later climate analysis misleading.</li></ul></article>
+                            <article><h3>Quality control at the station level</h3><ul><li>Give observers current instructions, training, refresher training, and a station copy of the required records and procedures.</li><li>Before submission, check transcription, arithmetic, derived variables, units, dates, observation time, and agreement with related manual observations.</li><li>Keep original paper or image records under controlled retention. Do not replace an original observation silently after a correction.</li><li>Use supervision, comparison with reference observations, and feedback from QC results to find recurring technique or recording issues.</li></ul></article>
+                            <article><h3>Quality control at the station level</h3><ul><li>Run constraint, climatological plausibility, and internal-consistency checks as near to observation time as practical; retain raw sensor output and the result of the check.</li><li>Provide data-loggers with adequate storage, protected power, reliable communications, correct clocks, and alarm monitoring for sensors, logger, battery, heating, and transmission.</li><li>Review alarm and status information promptly so a failure does not become an avoidable data gap. Establish recovery before local logger retention expires.</li><li>Test a system end to end before operational use: sensor, logger, transmission, ingest, database, display, and archive.</li></ul></article>
+                            <article><h3>Maintenance, calibration, and change</h3><ul><li>Plan inspections, preventive maintenance, calibration, repair, and post-visit verification. Capture the date, task, result, person, and effect on each instrument.</li><li>Include calibration results and known technical problems in metadata. Identify the start and end of any period affected by a fault.</li><li>For important network equipment changes, operate old and new methods in parallel for at least one year where possible; two years are preferable for a major technology change.</li><li>Archive both original and parallel series, not only a corrected replacement. They are essential to future assessment of changes in the climate record.</li></ul></article>
+                            <article><h3>Technical monitoring</h3><ul><li>Maintain a controlled register of sensor, logger, power, communication, timing, software, and observer-related faults.</li><li>For each fault capture the station/element, type, suspected cause, time detected, known start and end, people responsible, action taken, and recovery status.</li><li>Use the register to connect a QC anomaly to a verified maintenance event and to reveal repeated failures across the network.</li><li>Review unresolved faults and systemic patterns regularly with observing, maintenance, IT, and data-quality teams.</li></ul></article>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="wmo-operation-detail">
+                    <summary><span>2</span><strong>Step 2: Data delivery system and ingest</strong><em>WMO-No. 1269 · 3.3</em></summary>
+                    <div class="wmo-operation-content">
+                        <div class="wmo-operation-grid">
+                            <article><h3>Manual key entry</h3><ul><li>Preserve the source form or its image before digitization. Where feasible, use independent double entry, particularly for data rescue or high-value historical records.</li><li>Attach the entry operator identity and digitization time to the record so the process remains auditable.</li><li>Validate station identity, location, date/time, reporting period, element code, units, metadata match, and calculation before accepting an entry.</li><li>Log rejected or corrected entries with a reason; do not simply overwrite the original typed value.</li></ul></article>
+                            <article><h3>Electronic ingest</h3><ul><li>Accept and reliably decode every approved parameter and its associated metadata. Keep the received source message or file so the ingest can be reconstructed.</li><li>Check message structure, station identifier, observation timestamp, duplicate reports, sequence/order, expected sampling, missing fields, implausible codes, and corrupt transmission.</li><li>Apply a documented rule for duplicate or re-sent observations. Keep sufficient lineage to identify which message became the authoritative record.</li><li>Design data loading so recovered observations can be re-ingested without losing their source, quality flags, or later audit history.</li></ul></article>
+                            <article><h3>Systemic error detection</h3><ul><li>Compare expected reports with reports received by station, time, source, and element. Alert promptly when a report, message stream, or metadata update is absent.</li><li>Monitor late arrivals, future timestamps, clock drift, delivery delays, gaps, unexpected repetitions, and materially changed re-submissions.</li><li>Keep an ingest-error log that records when the error happened, how it was detected, its technical cause where known, who owns the response, and whether the source data can be recovered.</li><li>Use trends in missing data or decoding errors to trigger maintenance, communication, training, or software investigation.</li></ul></article>
+                            <article><h3>Systemic error detection</h3><ul><li>Test software, configuration, format, and interface changes before release and record the tested version and outcome.</li><li>Require controlled authorization for changes that affect decoding, quality rules, calculations, station metadata, or an operational record.</li><li>Maintain a rollback or recovery path if an update corrupts records or introduces a systematic bias.</li><li>Share issues with data providers quickly, including clear evidence about missing, altered, invalid, or delayed observations.</li></ul></article>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="wmo-operation-detail">
+                    <summary><span>3</span><strong>Step 3: Quality control within the climate database</strong><em>WMO-No. 1269 · 3.4</em></summary>
+                    <div class="wmo-operation-content">
+                        <div class="wmo-operation-grid">
+                            <article><h3>Introduction</h3><ul><li>Separate first-stage checks at observation or ingest from delayed-mode QC in the climate database. The second stage can use fuller history, metadata, neighbouring stations, and external evidence.</li><li>Use automated tests to screen many records, semi-automated tools to present evidence, and qualified human review for interpretation and final disposition.</li><li>Run QC consistently across comparable datasets; document the test version, thresholds, parameters, and date of execution.</li><li>Re-run appropriate checks after material metadata corrections, recovered data, authorized value changes, or new reference data become available.</li></ul></article>
+                            <article><h3>Dealing with site differences</h3><ul><li>Start with the original received value, source, timestamp, quality result, and station/instrument metadata.</li><li>View a time series before and after the suspect point, comparable nearby stations, related elements, historical climate behavior, and any relevant maintenance or technical-error record.</li><li>For high-impact events, use independent evidence where available, such as radar, satellite, model guidance, weather reports, impacts, or the original observer record.</li><li>Decide whether the value is valid, suspect, wrong, amended, estimated, unavailable, or still unresolved. Record the reviewer, evidence, reason, and date.</li></ul></article>
+                            <article><h3>Source and quality flags</h3><ul><li>Keep source and quality information alongside each datum. The operational database must retain the original even when a downstream product excludes it.</li><li>Define which flag states are suitable for each product. An early-warning display, climate analysis, and research extract may need different inclusion rules.</li><li>Never treat an unusual value as wrong only because it fails a statistical test; real extremes must remain discoverable with appropriate caveats.</li><li>Provide operators with maps, station comparison, time-series plots, metadata, test explanations, and controlled notes to make decisions traceable.</li></ul></article>
+                            <article><h3>Future prospects for quality control</h3><ul><li>Measure false positives, missed known errors, investigation backlog, time to resolve, and repeated anomalies by station, element, source, and equipment type.</li><li>Adjust thresholds only through approved review, with attention to climate zones, elevation, network density, record length, observation frequency, and local weather behavior.</li><li>Train reviewers in the meaning and limitations of each test and use recurring results to improve station procedures or system design.</li><li>Keep homogenization, infilling, and climate-series adjustment as separately governed activities, based on this QC foundation and complete metadata.</li></ul></article>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="wmo-operation-detail">
+                    <summary><span>4</span><strong>Step 4: Final archival</strong><em>WMO-No. 1269 · 3.5</em></summary>
+                    <div class="wmo-operation-content">
+                        <div class="wmo-operation-grid">
+                            <article><h3>What the archive must preserve</h3><ul><li>Store the authoritative observation, original message or source record, source information, quality flags, metadata, and the full record of approved changes.</li><li>Keep the original value and any amended value connected through an audit trail that states who acted, when, why, under which authority, and what evidence supported the decision.</li><li>Archive documentation for QC algorithms, parameters, operating procedures, data formats, code lists, and system versions needed to interpret historic data.</li><li>Protect the archive from unapproved alteration while allowing controlled, auditable post-archival corrections where justified.</li></ul></article>
+                            <article><h3>Access, media, and paper records</h3><ul><li>Set authorization roles for change, release, extraction, and archive administration; review access regularly.</li><li>Plan technology migration so data and metadata remain readable as storage formats, software, and hardware change.</li><li>Keep paper forms and registers in secure, organized conditions that protect them from water, fire, pests, light, theft, and accidental loss.</li><li>Image or digitize vulnerable historical records in a controlled data-rescue process while retaining enough provenance to link images, transcriptions, and originals.</li></ul></article>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="wmo-operation-detail">
+                    <summary><span>5</span><strong>Step 5: Disaster recovery</strong><em>WMO-No. 1269 · 3.6</em></summary>
+                    <div class="wmo-operation-content">
+                        <div class="wmo-operation-grid">
+                            <article><h3>Electronic recovery</h3><ul><li>Maintain multiple backup copies at appropriately separate locations, with a defined backup schedule and responsibility.</li><li>Protect backups and their keys, credentials, and documentation. A backup that cannot be located, read, or restored is not a recovery control.</li><li>Test restoration regularly: restore a representative database and files, check completeness and audit trails, then document the result and follow-up actions.</li><li>Include the ability to re-ingest recovered source observations and rebuild derived records if a central database must be replaced.</li></ul></article>
+                            <article><h3>Operational continuity</h3><ul><li>Document who declares an incident, who leads recovery, how users are informed, and which functions must resume first.</li><li>Maintain contact lists, configuration records, procedures, and system inventories outside the system they are intended to recover.</li><li>Protect and prioritize irreplaceable source observations, station logs, calibration certificates, metadata, and archive indexes.</li><li>After an incident or recovery test, review what failed, update the plan, and record improvements rather than treating recovery as a one-time IT task.</li></ul></article>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </section>
+
+        <section class="iso-section" aria-labelledby="wmoStationHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 2.2</p>
+                    <h2 id="wmoStationHeading">Requirements underpinning the adequacy of observations for climate applications</h2>
+                </div>
+                <p>Strong central QC cannot compensate for missing metadata, unstable instruments, unmonitored communications, or untraceable manual entry.</p>
+            </div>
+            <div class="wmo-control-grid">
+                <article data-wmo-searchable><h3>Station and instrument metadata</h3><ul><li>Coordinates, elevation, exposure, site survey and photographs</li><li>Instrument serial number, calibration, service history, reporting method and observation time</li><li>Current site and performance classification for each observed variable</li><li>Exact dates of site, hardware, software, or environmental changes</li></ul></article>
+                <article data-wmo-searchable><h3>Maintenance and change control</h3><ul><li>Document each inspection, fault, action, calibration, and sensor change</li><li>Keep recalibration results in the observation metadata</li><li>For network sensor changes, retain parallel measurements for at least one year; two years is preferred</li><li>Keep both original and parallel series available for later analysis</li></ul></article>
+                <article data-wmo-searchable><h3>Manual observations and key entry</h3><ul><li>Provide standard instructions, refresher training, independent checks, and station copies of records</li><li>Image and retain paper forms where possible</li><li>Use double keying for digitization when resources permit, especially data rescue</li><li>Record operator identity and digitization time; validate station/date/metadata and arithmetic</li></ul></article>
+                <article data-wmo-searchable><h3>Automated stations and technical flow</h3><ul><li>Use accessible data loggers, adequate buffering, robust power and communications</li><li>Monitor sensor, logger, power, heating, clock, and communication alarms promptly</li><li>Compare expected and received data; identify gaps, corrupt transfers, and unrealistic timestamps</li><li>Maintain recovery procedures before logger or upstream retention windows expire</li></ul></article>
+            </div>
+        </section>
+
+        <section id="tests" class="iso-section" aria-labelledby="wmoTestsHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Annex 1</p>
+                    <h2 id="wmoTestsHeading">Quality assurance and quality control tests: overview</h2>
+                </div>
+                <p>WMO groups tests as mandatory (M), recommended (R), or optional (O). Apply them with locally approved quality-monitoring parameters rather than copying generic thresholds blindly.</p>
+            </div>
+            <div class="wmo-test-legend" aria-label="Test priority legend"><span class="wmo-priority mandatory">M Mandatory</span><span class="wmo-priority recommended">R Recommended</span><span class="wmo-priority optional">O Optional</span></div>
+            <div class="wmo-test-grid">
+                <article class="wmo-test-card" data-wmo-searchable>
+                    <div><h3>Constraint tests</h3><span class="wmo-priority mandatory">Core gate</span></div>
+                    <p>Check whether a value is technically and scientifically plausible before it progresses.</p>
+                    <ul><li><b>Sensor-based range (M):</b> compare against sensor hardware or theoretical limits.</li><li><b>Database range (M):</b> reject or flag values outside ingestion constraints.</li><li><b>Domain (M):</b> test scientific plausibility using local climatology or appropriate statistical limits.</li></ul>
+                </article>
+                <article class="wmo-test-card" data-wmo-searchable>
+                    <div><h3>Consistency tests</h3><span class="wmo-priority mandatory">Cross-check values</span></div>
+                    <p>Compare related values, multiple sources, and neighbouring stations to identify impossible or unlikely combinations.</p>
+                    <ul><li><b>M:</b> sub-daily versus daily values, zero-rainfall spatial, solar-duration versus day length, air versus wet-bulb temperature, and message consistency.</li><li><b>R:</b> precipitation multi-source and period checks, neighbour sufficiency, tracking, daily extremes, dewpoint/air, weather/visibility/cloud/phenomena, soil temperature, and one-minute extremes.</li><li><b>O:</b> ground versus air minimum, MSLP versus SLP difference, and detailed wet-bulb/dewpoint comparisons.</li></ul>
+                </article>
+                <article class="wmo-test-card" data-wmo-searchable>
+                    <div><h3>Heuristic and provision tests</h3><span class="wmo-priority recommended">Operational discipline</span></div>
+                    <p>Use knowledge of observing practice, instrument behavior, and expected reporting schedule.</p>
+                    <ul><li><b>Relative-humidity dry/wet bulb (R):</b> can reveal a dry or contaminated wet-bulb wick.</li><li><b>Period gap (M):</b> checks that daily accumulation periods match the available records.</li><li><b>R:</b> early/future reports, excessively large periods, late-report overlaps, and changed value/period/flag reruns.</li></ul>
+                </article>
+                <article class="wmo-test-card" data-wmo-searchable>
+                    <div><h3>Statistical tests</h3><span class="wmo-priority mandatory">Use local context</span></div>
+                    <p>Compare values with historical behavior, recent changes, and spatial patterns while allowing for real extremes.</p>
+                    <ul><li><b>Climate-based range (M):</b> compare with seasonal station limits; long records are more reliable.</li><li><b>R:</b> flat line, rapid change, spike, mapping-based spatial, linear-regression multi-day, and realistic Tmax-Tmin difference.</li><li><b>O:</b> rounding frequency, spatial variability, linear-regression spatial, and regression spatial-variability tests.</li></ul>
+                </article>
+            </div>
+            <div class="wmo-test-notes" data-wmo-searchable>
+                <h3>How to interpret a failed test</h3>
+                <p>A failed test identifies a value for review; it is not automatic proof that the weather did not occur. Review the original message, station and instrument history, nearby stations of comparable elevation and climate, time series, radar/satellite evidence, and model context. Record the decision and keep the value, flag, evidence, operator, and reason.</p>
+                <p>For sparse networks, complex terrain, coasts, short records, localized convection, or new stations, spatial and climatological tests can yield false positives. Use appropriately similar neighbours and metadata-aware expert review.</p>
+            </div>
+        </section>
+
+        <section class="iso-section" aria-labelledby="wmoSpecialCasesHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Sections 3.4.2–3.4.4</p>
+                    <h2 id="wmoSpecialCasesHeading">Dealing with site differences, high-frequency data, and value-added quality control</h2>
+                </div>
+                <p>One threshold does not suit every station. Use the observation history and metadata to decide how a test result should be interpreted.</p>
+            </div>
+            <div class="wmo-special-grid" data-wmo-searchable>
+                <article><h3>Dealing with site differences</h3><p>Set quality-monitoring parameters separately by climate zone where practical, or use semi-automated review by trained staff. Check whether neighbouring stations have comparable elevation, exposure, terrain, coast/inland setting, and record length. A new station or a sparse network has weaker climatological and spatial evidence.</p></article>
+                <article><h3>Value-added quality control</h3><p>Investigate a suspect value with related elements and independent evidence. For a high daily rainfall amount, review hourly rainfall, humidity, cloud and weather reports, other gauges, radar or satellite products, model guidance, impacts, and if possible the observer’s original record.</p></article>
+                <article><h3>Dealing with high-frequency data</h3><p>Store original high-frequency data or a complete change trail. Automate consistency, spike, rapid-change, flat-line, and domain checks where possible. Review significant spikes in context: they can represent severe weather, local effects, wildfire, sprinklers, voltage issues, or software faults.</p></article>
+                <article><h3>Value-added quality control</h3><p>Replacement values, infilling, and climate-series homogenization are not detailed by this guide. They require reliable metadata, post-QC reference series, documented break-point analysis, expert judgement, preserved originals, and a separate approved method.</p></article>
+            </div>
+        </section>
+
+        <section id="test-details" class="iso-section" aria-labelledby="wmoTestDetailHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Annex 2</p>
+                    <h2 id="wmoTestDetailHeading">Quality assurance and quality control tests: details</h2>
+                </div>
+                <p>Expand a family to see the guide’s test-by-test purpose, principal application, and operational timing. Parameters and thresholds still require local approval and validation.</p>
+            </div>
+            <div class="wmo-detail-library" data-wmo-searchable>
+                <details class="wmo-test-detail" open>
+                    <summary><span>1</span><strong>Constraint tests</strong><em>3 tests</em></summary>
+                    <div class="wmo-detail-content">
+                        <p>Constraint tests screen for values that fall outside hardware, database, or scientifically feasible limits.</p>
+                        <div class="table-wrap"><table class="wmo-detail-table"><thead><tr><th>Test</th><th>Priority</th><th>Operational detail</th></tr></thead><tbody>
+                            <tr><td>Sensor-based range</td><td><span class="wmo-priority mandatory">M</span></td><td>Applies to temperature, humidity, pressure, wind, and similar measurements. Normally performed at the station or AWS against manufacturer, theoretical, or NMHS limits; run at the observation frequency. Confirm the system has enough valid samples before it derives or transmits a value.</td></tr>
+                            <tr><td>Database range</td><td><span class="wmo-priority mandatory">M</span></td><td>Applies to every stored parameter at ingest and, where needed, upstream. It prevents technical or correction-entry values outside database acceptance limits, such as an impossible temperature or negative pressure.</td></tr>
+                            <tr><td>Domain</td><td><span class="wmo-priority mandatory">M</span></td><td>Checks scientific plausibility for manual and automatic observations. A typical approach uses locally derived percentiles from a long record; accumulated values must be normalized by their reporting period before comparison. Run daily or at a locally approved frequency.</td></tr>
+                        </tbody></table></div>
+                    </div>
+                </details>
+
+                <details class="wmo-test-detail">
+                    <summary><span>2</span><strong>Consistency tests</strong><em>21 tests</em></summary>
+                    <div class="wmo-detail-content">
+                        <p>Consistency tests compare related observations, alternative messages, instruments, or stations. A failure normally creates a suspect for investigation rather than an automatic deletion.</p>
+                        <div class="table-wrap"><table class="wmo-detail-table"><thead><tr><th>Test</th><th>Priority</th><th>Operational detail</th></tr></thead><tbody>
+                            <tr><td>Sub-daily</td><td><span class="wmo-priority mandatory">M</span></td><td>Compare daily maxima and minima with sub-daily temperatures in their applicable observation windows. Use approved tolerance for instrument and observation uncertainty; flag sub-daily values inconsistent with an observed daily extreme. Run daily.</td></tr>
+                            <tr><td>Daily minimum versus ground minimum</td><td><span class="wmo-priority optional">O</span></td><td>Compare screen air minimum with ground minimum. Ground minimum is normally lower; investigate reversals or implausible differences, allowing for known soil effects. Run daily after the air minimum is assessed.</td></tr>
+                            <tr><td>Hourly MSLP and SLP difference</td><td><span class="wmo-priority optional">O</span></td><td>Look for a sudden change in the difference between mean sea-level and station pressure across consecutive observations. It can reveal transposition or calculation errors; consider high-elevation diurnal effects. Run at each observation.</td></tr>
+                            <tr><td>Precipitation multi-source comparison</td><td><span class="wmo-priority recommended">R</span></td><td>Compare daily precipitation from co-located instruments or multiple delivery paths. If values disagree and evidence cannot decide, keep the records and flag the uncertainty; use spatial and temporal evidence to investigate.</td></tr>
+                            <tr><td>Zero-precipitation spatial</td><td><span class="wmo-priority mandatory">M</span></td><td>Find significant rain at one site while comparable neighbours are zero, or the reverse. It can reveal a wrong date or accumulated rainfall. Run daily and review in monthly blocks; account for local convective variability and climate differences.</td></tr>
+                            <tr><td>Insufficient neighbours</td><td><span class="wmo-priority recommended">R</span></td><td>Identify when too few suitable neighbours exist for rainfall spatial QC. Commonly run on the first day of the month before other rainfall spatial checks, prompting wider manual review where coverage is weak.</td></tr>
+                            <tr><td>Precipitation period</td><td><span class="wmo-priority recommended">R</span></td><td>Check that reported accumulation periods neither overlap nor underlap the actual sequence of null and non-null rainfall days. Review the original station record and external context before changing a period. Run daily.</td></tr>
+                            <tr><td>Tracking</td><td><span class="wmo-priority recommended">R</span></td><td>Check whether closely related elements or comparable stations rise and fall together. Useful pairs include pressure levels, temperature variables, soil depths, evaporation and rain, or wind runs. Use station and weather context when interpreting departures.</td></tr>
+                            <tr><td>Maximum/minimum air-temperature consistency</td><td><span class="wmo-priority recommended">R</span></td><td>Ensure daily maximum and minimum temperatures agree with hourly or three-hourly values. More frequent data improve sensitivity; use a documented observation tolerance. Run daily.</td></tr>
+                            <tr><td>Solar hour - astronomical</td><td><span class="wmo-priority mandatory">M</span></td><td>Compare sunshine duration with calculated day length. A duration longer than the available daylight is a failure. Run daily.</td></tr>
+                            <tr><td>Air versus wet-bulb temperature</td><td><span class="wmo-priority mandatory">M</span></td><td>Wet-bulb temperature should not exceed dry-bulb/air temperature beyond approved tolerance. It applies at fixed-hour or hourly observations and can be adapted for electronic sensors.</td></tr>
+                            <tr><td>Wet-bulb versus dewpoint consistency</td><td><span class="wmo-priority optional">O</span></td><td>For manual readings, flag a wet-bulb temperature below the dewpoint temperature. Run at the observation frequency.</td></tr>
+                            <tr><td>Wet-bulb versus calculated dewpoint</td><td><span class="wmo-priority optional">O</span></td><td>Recalculate dewpoint from dry- and wet-bulb readings and compare it with the reported dewpoint. It adds sensitivity for manual observations and can reveal calculation errors. Run after the simpler consistency test.</td></tr>
+                            <tr><td>Dewpoint versus air temperature</td><td><span class="wmo-priority recommended">R</span></td><td>Dewpoint should be no greater than air temperature, except equality at saturation. Review fog or precipitation conditions before deciding whether the issue is physical or an observation error.</td></tr>
+                            <tr><td>Visibility consistency</td><td><span class="wmo-priority recommended">R</span></td><td>Compare horizontal visibility with weather phenomena such as fog, mist, dust, or sandstorm. Define local combinations that are unlikely or impossible. It is mainly for manual observations.</td></tr>
+                            <tr><td>Total cloud amount consistency</td><td><span class="wmo-priority recommended">R</span></td><td>Check total cloud against layer amounts, cloud height, present weather, virga, and precipitation. It is mainly for manual observations at the observation frequency.</td></tr>
+                            <tr><td>Daily phenomena flags</td><td><span class="wmo-priority recommended">R</span></td><td>Compare daily flags for thunder, hail, fog, frost, dust, strong wind, and similar phenomena with sub-daily codes and related daily elements. Define local climate-aware suspect combinations. Run daily.</td></tr>
+                            <tr><td>Present weather consistency</td><td><span class="wmo-priority recommended">R</span></td><td>Compare present weather with temperature and related measurements, for example freezing phenomena with warm air. Run daily and sub-daily using locally appropriate rules.</td></tr>
+                            <tr><td>Soil temperature</td><td><span class="wmo-priority recommended">R</span></td><td>Check relationships between soil temperatures at different depths. Use locally reviewed depth-to-depth tolerances and recognise that low-variability deep layers behave differently. Run at the observation frequency.</td></tr>
+                            <tr><td>Message consistency</td><td><span class="wmo-priority mandatory">M</span></td><td>Where multiple messages exist for the same observation, confirm that every message contains the same value for a parameter. A disagreement requires source and delivery-path investigation. Run as messages arrive.</td></tr>
+                            <tr><td>One-minute maximum/minimum</td><td><span class="wmo-priority recommended">R</span></td><td>Compare reported daily temperature extremes with the corresponding one-minute reading and its immediate neighbours. It can expose clock drift, missing one-minute data, or an unrealistic spike. Run daily.</td></tr>
+                        </tbody></table></div>
+                    </div>
+                </details>
+
+                <details class="wmo-test-detail">
+                    <summary><span>3</span><strong>Heuristic tests</strong><em>1 test</em></summary>
+                    <div class="wmo-detail-content"><div class="table-wrap"><table class="wmo-detail-table"><thead><tr><th>Test</th><th>Priority</th><th>Operational detail</th></tr></thead><tbody>
+                        <tr><td>Relative-humidity dry/wet-bulb</td><td><span class="wmo-priority recommended">R</span></td><td>Use observer and instrument knowledge to identify a dry or contaminated wet-bulb wick. A common implementation examines afternoon observations with very high relative humidity while excluding precipitation or fog cases; elevation and local practice affect suitability. Use it to target maintenance or training, not as unreviewed proof of error.</td></tr>
+                    </tbody></table></div></div>
+                </details>
+
+                <details class="wmo-test-detail">
+                    <summary><span>4</span><strong>Data-provision tests</strong><em>5 tests</em></summary>
+                    <div class="wmo-detail-content"><div class="table-wrap"><table class="wmo-detail-table"><thead><tr><th>Test</th><th>Priority</th><th>Operational detail</th></tr></thead><tbody>
+                        <tr><td>Observation received from the future</td><td><span class="wmo-priority recommended">R</span></td><td>Compare local observation time with receipt time and flag reports sent unreasonably early. Keep a recurring-early-report log to identify timing or observer-practice issues. Run as received.</td></tr>
+                        <tr><td>Period gap</td><td><span class="wmo-priority mandatory">M</span></td><td>Confirm that the reported daily accumulation period matches the records actually present. Missing weekend or late data can make a daily record represent several days. Run daily.</td></tr>
+                        <tr><td>Large period</td><td><span class="wmo-priority recommended">R</span></td><td>Find multi-day periods that are too long for reliable daily rainfall or evaporation, where evaporation or missed reads can compromise the total. Set locally appropriate limits and run daily.</td></tr>
+                        <tr><td>Future period overlap</td><td><span class="wmo-priority recommended">R</span></td><td>Detect a late report that arrives after a subsequent day and produces an inconsistent accumulation period. Check both records and the source form before resolving. Run daily.</td></tr>
+                        <tr><td>Rerun</td><td><span class="wmo-priority recommended">R</span></td><td>Detect a changed value, period, or flag since the last update. Approved QC actions can be exempted, but every permitted change must remain in the audit trail. Run when an update is received.</td></tr>
+                    </tbody></table></div></div>
+                </details>
+
+                <details class="wmo-test-detail">
+                    <summary><span>5</span><strong>Statistical tests</strong><em>11 tests</em></summary>
+                    <div class="wmo-detail-content"><div class="table-wrap"><table class="wmo-detail-table"><thead><tr><th>Test</th><th>Priority</th><th>Operational detail</th></tr></thead><tbody>
+                        <tr><td>Climate-based range</td><td><span class="wmo-priority mandatory">M</span></td><td>Compare a value with local seasonal climate limits. A long, representative history makes the test stronger; a new or incomplete station may need thresholds from a comparable long-record station. Use distribution-aware methods rather than assuming all variables are normally distributed.</td></tr>
+                        <tr><td>Flat line</td><td><span class="wmo-priority recommended">R</span></td><td>Find an unlikely run of unchanged values that can indicate sensor, logger, or manual-entry problems. Apply carefully to slowly varying parameters such as deep soil temperature. Run at the observation frequency.</td></tr>
+                        <tr><td>Rapid change</td><td><span class="wmo-priority recommended">R</span></td><td>Compare the current value with the preceding value for an implausibly large change. It is most useful for sub-daily data at intervals of three hours or less; thresholds may vary by station, month, and hour.</td></tr>
+                        <tr><td>Spike</td><td><span class="wmo-priority recommended">R</span></td><td>Find a sudden rise then fall, or fall then rise, between adjacent values. It is especially effective for high-frequency AWS data and may indicate electronic disturbance, but must be checked against severe weather or a local event.</td></tr>
+                        <tr><td>Frequency / rounding</td><td><span class="wmo-priority optional">O</span></td><td>Look for an excessive concentration of terminal digits, indicating repeated rounding in manual observations. Apply over a sufficiently complete monthly sample. Flag reduced confidence and use the result to guide training rather than silently changing values.</td></tr>
+                        <tr><td>Spatial variability</td><td><span class="wmo-priority optional">O</span></td><td>Compare the candidate-to-neighbour difference with historically reasonable variability. It applies to daily or sub-daily data and requires suitable nearby stations.</td></tr>
+                        <tr><td>Mapping-based spatial</td><td><span class="wmo-priority recommended">R</span></td><td>Estimate a target value from surrounding stations using distance-weighted mapping such as Barnes analysis, then compare it with the observation. Limit neighbour distance and interpret carefully near coasts, steep terrain, and strong gradients.</td></tr>
+                        <tr><td>Linear-regression spatial</td><td><span class="wmo-priority optional">O</span></td><td>Estimate the target from nearby stations using historical correlation, often for daily rainfall. Give more weight to stations that correlate well with the candidate; adapt cautiously to other elements.</td></tr>
+                        <tr><td>Regression spatial variability</td><td><span class="wmo-priority optional">O</span></td><td>Use variability among neighbours, rather than only regression standard error, to determine limits. It can suit rainfall but needs constraints for distance, elevation difference, and local storm behavior.</td></tr>
+                        <tr><td>Linear-regression multi-day</td><td><span class="wmo-priority recommended">R</span></td><td>Compare accumulated multi-day differences between a candidate and neighbours. It is useful for identifying rainfall stations whose observer may repeatedly miss a read. Run daily or at an approved equivalent interval.</td></tr>
+                        <tr><td>Maximum/minimum difference</td><td><span class="wmo-priority recommended">R</span></td><td>Check that daily Tmax is not below Tmin and that the diurnal range is not beyond a locally derived upper bound. Use at least five years, preferably much longer, for the upper-bound climatology. Treat reversal as an error and an excessive range as suspect pending review.</td></tr>
+                    </tbody></table></div></div>
+                </details>
+            </div>
+        </section>
+
+        <section id="flags" class="iso-section" aria-labelledby="wmoFlagsHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 3.4.5</p>
+                    <h2 id="wmoFlagsHeading">Source and quality flags</h2>
+                </div>
+                <p>A quality flag is not a deletion tool. It is a durable record of data origin, evaluation, change, and confidence.</p>
+            </div>
+            <div class="wmo-flags-grid">
+                <article data-wmo-searchable><h3>Source flags</h3><p>Distinguish manual, automated, internal, and external data, as well as alternative delivery paths or co-located instruments. Different sources may have different metadata and QA confidence.</p></article>
+                <article data-wmo-searchable><h3>Quality flags</h3><p>Record whether QC occurred and whether a datum is valid, suspect, doubtful, wrong, amended, or estimated. Include the QC stage or method where useful.</p></article>
+                <article data-wmo-searchable><h3>Audit trail</h3><p>Keep every flag allocation and change, including who made it, when, why, the original value, any amended value, and the evidence used for the decision.</p></article>
+                <article data-wmo-searchable><h3>Final archive</h3><p>Keep original electronic messages, data versions, metadata, quality information, authorised corrections, and documented tests. Apply access controls and plan technology migration.</p></article>
+                <article data-wmo-searchable><h3>Disaster recovery</h3><p>Maintain multiple copies, off-site backups, recovery plans, and tested restoration. Protect hard-copy records from fire, water, pests, poor handling, and unauthorized access.</p></article>
+                <article data-wmo-searchable><h3>External data</h3><p>Record source class and provider QC. Apply suitable distinction and review because third-party network practices and metadata completeness can differ from NMHS operations.</p></article>
+            </div>
+        </section>
+
+        <section id="governance" class="iso-section" aria-labelledby="wmoGovernanceHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 4</p>
+                    <h2 id="wmoGovernanceHeading">Role of the quality assurance manager</h2>
+                </div>
+                <p>The guide recommends a QA manager with oversight of the complete process, even when individual activities are handled by different teams.</p>
+            </div>
+            <div class="wmo-governance-grid" data-wmo-searchable>
+                <article><h3>Assure observation quality</h3><p>Confirm instruments are fit for purpose, tested, sited to standard, calibrated, trialled in parallel before major technology changes, inspected, maintained, and monitored for environmental change.</p></article>
+                <article><h3>Assure data flow and recovery</h3><p>Make sure metadata and audit trails exist; monitor expected data, corruption, timestamping and technical outages; coordinate recovery and disaster-recovery arrangements with IT and observing teams.</p></article>
+                <article><h3>Assure QC consistency</h3><p>Ensure operators understand approved procedures, perform QC continuously and promptly, record quality information, apply flags consistently, and retain accessible current documentation.</p></article>
+                <article><h3>Improve the system</h3><p>Analyse systemic errors and false positives, test changes before operational release, share feedback with providers, train staff, audit conformance, and stay aware of evolving remote-sensing, NWP, and data-science methods.</p></article>
+            </div>
+        </section>
+
+        <section id="implementation" class="iso-section" aria-labelledby="wmoImplementationHeading">
+            <div class="iso-section-heading">
+                <div>
+                    <p class="eyebrow">WMO-No. 1269 · Section 2.5.2</p>
+                    <h2 id="wmoImplementationHeading">Designing and implementing a quality control system</h2>
+                </div>
+                <p>Use this checklist to organize the work. Approve national procedures, thresholds, accountabilities, and release criteria before treating it as operational policy.</p>
+            </div>
+            <ol class="iso-checklist" data-wmo-searchable>
+                <li><label><input type="checkbox" data-wmo-readiness="governance"><span>Assign a QA manager and define hand-offs between observing, maintenance, IT, QC, processing, and archive teams.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="metadata"><span>Complete and regularly update station, exposure, instrument, calibration, maintenance, observer, and change metadata.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="station-qc"><span>Apply station-level range and internal-consistency checks, technical alarms, logger buffering, and timely recovery arrangements.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="ingest"><span>Control ingestion with decoding, ranges, duplicate, timestamp, station/metadata, and manual-entry checks; retain source records and error logs.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="tests"><span>Adopt and validate locally suitable mandatory, recommended, and optional QC tests; monitor false positives and review thresholds.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="review"><span>Provide operators with time series, maps, comparable-neighbour, metadata, and external-context tools to investigate suspect values.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="flags"><span>Define source and quality flags, preserve originals, document every change, and make the audit trail retrievable.</span></label></li>
+                <li><label><input type="checkbox" data-wmo-readiness="archive"><span>Verify final archive controls, backups, recovery tests, record protection, and controlled release of fit-for-purpose data.</span></label></li>
+            </ol>
+            <p class="iso-copyright-note">Source reviewed: WMO-No. 1269, <em>Guidelines on Surface Station Data Quality Control and Quality Assurance for Climate Applications</em>, 2021 edition. Copyright remains with the World Meteorological Organization; this application presents a summary only.</p>
+        </section>
+    </main>
+
+    <script src="js/config.js"></script>
+    <script src="js/api.js?v=20261201wmoqcguide"></script>
+    <script src="js/wmo-qc-guide.js?v=20261201wmoqcguide"></script>
+</body>
+</html>
